@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -36,13 +37,18 @@ func TestQuitKeepsDashboardUntilServerFinishes(t *testing.T) {
 	if err := screen.Init(); err != nil {
 		t.Fatal(err)
 	}
+	screen.SetSize(80, 25)
+	logs := NewLogSink()
+	for i := range 40 {
+		fmt.Fprintf(logs, "INF history-check-%03d\n", i)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	requested, finished, result := make(chan struct{}), make(chan error, 1), make(chan error, 1)
 	opened := make(chan string, 2)
 	defer close(finished)
 	go func() {
-		result <- Run(ctx, screen, &shutdownTestSource{}, NewLogSink(), func(address string) error {
+		result <- Run(ctx, screen, &shutdownTestSource{}, logs, func(address string) error {
 			opened <- address
 			return nil
 		}, func() {
@@ -87,10 +93,22 @@ func TestQuitKeepsDashboardUntilServerFinishes(t *testing.T) {
 	post(tcell.KeyDown, 0)
 	post(tcell.KeyEnter, 0)
 	waitForText("S 返回", true)
+	waitForText("history-check-039", true)
+	waitForText("history-check-028", true)
+	post(tcell.KeyPgDn, 0)
+	waitForText("history-check-039", false)
+	post(tcell.KeyEnd, 0)
+	waitForText("history-check-000", true)
+	post(tcell.KeyHome, 0)
+	waitForText("history-check-039", true)
 	post(tcell.KeyF1, 0)
 	waitForText("收起系统日志", true)
 	post(tcell.KeyDown, 0)
 	post(tcell.KeyEnter, 0)
+	waitForText("S 返回", false)
+	post(tcell.KeyRune, 's')
+	waitForText("history-check-028", true)
+	post(tcell.KeyRune, 's')
 	waitForText("S 返回", false)
 
 	selectMenu := func(index int) {

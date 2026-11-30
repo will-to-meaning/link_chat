@@ -217,6 +217,23 @@ func TestLogFilterKeepsWarningsAcrossOrdinaryLogTraffic(t *testing.T) {
 	}
 }
 
+func TestExpandedLogHistoryKeepsNewestEntriesInOrder(t *testing.T) {
+	logs := NewLogSink()
+	for i := range systemLogLimit + 15 {
+		fmt.Fprintf(logs, "INF diagnostic %d\n", i)
+	}
+	d := dashboard{}
+	logs.update(&d)
+	entries := d.technicalLogs
+	if len(entries) != systemLogLimit || entries[0].Summary != "INF diagnostic 15" ||
+		entries[len(entries)-1].Summary != fmt.Sprintf("INF diagnostic %d", systemLogLimit+14) {
+		t.Fatalf("incorrect history size or order: %d entries", len(entries))
+	}
+	if len(d.technical.Recent) != server.ActivityPreviewLimit {
+		t.Fatal("the compact panel's preview limit changed")
+	}
+}
+
 func TestDashboardDetailsShowConnectionAndRecentChannelData(t *testing.T) {
 	now := time.Now()
 	d := dashboard{

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -32,7 +33,28 @@ type LogSink struct {
 	mu       sync.Mutex
 	panel    server.ActivityPanel
 	warnings server.ActivityPanel
+	history  recentLogs
 	changed  chan struct{}
+}
+
+const systemLogLimit = 500
+
+type recentLogs struct {
+	entries []server.ActivityEntry
+	next    int
+}
+
+func (l *recentLogs) add(entry server.ActivityEntry) {
+	if len(l.entries) < systemLogLimit {
+		l.entries = append(l.entries, entry)
+		return
+	}
+	l.entries[l.next] = entry
+	l.next = (l.next + 1) % systemLogLimit
+}
+
+func (l recentLogs) snapshot() []server.ActivityEntry {
+	return append(slices.Clone(l.entries[l.next:]), l.entries[:l.next]...)
 }
 
 func NewLogSink() *LogSink { return &LogSink{changed: make(chan struct{}, 1)} }
@@ -47,6 +69,7 @@ func (l *LogSink) Write(p []byte) (int, error) {
 		if line != "" {
 			entry := server.ActivityEntry{At: now, Summary: line}
 			l.panel = l.panel.Add(entry)
+			l.history.add(entry)
 			level, _, _ := strings.Cut(line, " ")
 			if level == "WRN" || level == "ERR" {
 				l.warnings = l.warnings.Add(entry)
@@ -71,6 +94,7 @@ func (l *LogSink) update(d *dashboard) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	d.technical, d.warnings = clonePanel(l.panel), clonePanel(l.warnings)
+	d.technicalLogs = l.history.snapshot()
 }
 
 func clonePanel(panel server.ActivityPanel) server.ActivityPanel {
@@ -208,6 +232,7 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 						menu.open, menu.changed = false, now
 						paused, d.page = nil, noDetails
 						d.systemExpanded = !d.systemExpanded
+						d.detailOffset = 0
 					case menuPause:
 						menu.open, menu.changed = false, now
 						if paused == nil {
@@ -270,22 +295,30 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 				case event.Rune() == 's' || event.Rune() == 'S':
 					paused, d.page = nil, noDetails
 					d.systemExpanded = !d.systemExpanded
-				case d.page != noDetails:
+					d.detailOffset = 0
+				case d.page != noDetails || d.systemExpanded:
 					display := &d
 					if paused != nil {
 						display = paused
 					}
 					width, height := screen.Size()
 					pageHeight := max(1, paneContent(detailWorkspacePanes(width, height)[0].bounds).H)
+					if display.page == noDetails && display.systemExpanded {
+						pageHeight = max(1, pageHeight-2)
+					}
 					switch event.Key() {
 					case tcell.KeyDown:
-						display.detailOffset++
+						display.detailOffset = min(display.detailOffset, math.MaxInt-1) + 1
 					case tcell.KeyUp:
 						display.detailOffset = max(0, display.detailOffset-1)
 					case tcell.KeyPgDn:
-						display.detailOffset += pageHeight
+						display.detailOffset = min(display.detailOffset, math.MaxInt-pageHeight) + pageHeight
 					case tcell.KeyPgUp:
 						display.detailOffset = max(0, display.detailOffset-pageHeight)
+					case tcell.KeyHome:
+						display.detailOffset = 0
+					case tcell.KeyEnd:
+						display.detailOffset = math.MaxInt
 					}
 				}
 			}
@@ -402,6 +435,8 @@ type dashboard struct {
 	links             []linkAnimation
 	panels            map[server.ActivityCategory]server.ActivityPanel
 	technical         server.ActivityPanel
+	technicalLogs     []server.ActivityEntry
+	systemLogs        recentLogs
 	warnings          server.ActivityPanel
 	systemExpanded    bool
 	lang              i18n.Lang
@@ -425,6 +460,7 @@ func (d *dashboard) freeze() *dashboard {
 		frozen.panels[category] = clonePanel(panel)
 	}
 	frozen.links = slices.Clone(d.links)
+	frozen.systemLogs.entries = slices.Clone(d.systemLogs.entries)
 	return &frozen
 }
 
@@ -441,6 +477,11 @@ func (d *dashboard) load(src Source) error {
 	d.scatter = nil
 	if snap.Activity != nil {
 		d.panels = snap.Activity
+		if len(d.systemLogs.entries) == 0 {
+			for _, entry := range snap.Activity[server.ActivitySystem].Recent {
+				d.systemLogs.add(entry)
+			}
+		}
 	} else {
 		clear(d.panels)
 	}
@@ -457,11 +498,18 @@ func (d *dashboard) apply(a server.Activity) {
 		for k, panel := range d.panels {
 			d.panels[k] = panel.WithoutUser(a.Actor.ID)
 		}
+		d.systemLogs.entries = slices.DeleteFunc(d.systemLogs.snapshot(), func(log server.ActivityEntry) bool {
+			return log.ActorID == a.Actor.ID || log.TargetID == a.Actor.ID
+		})
+		d.systemLogs.next = 0
 		delete(d.users, a.Actor.ID)
 		d.ordered = nil
 		d.scatter = nil
 	}
 	d.panels[a.Category] = d.panels[a.Category].Add(entry)
+	if a.Category == server.ActivitySystem {
+		d.systemLogs.add(entry)
+	}
 	if a.Kind == "account.deleted" {
 		return
 	}

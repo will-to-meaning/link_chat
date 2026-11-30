@@ -447,7 +447,16 @@ func panelBounds(width, i int) (left, right int) {
 func (d *dashboard) drawSystemPanel(screen tcell.Screen, left, right, top, bottom, titleRight int, expanded bool) {
 	panel := d.panels[server.ActivitySystem]
 	panel.Total += d.technical.Total
-	panel.Recent = append(slices.Clone(panel.Recent), d.technical.Recent...)
+	system, technical := panel.Recent, d.technical.Recent
+	if expanded {
+		if len(d.systemLogs.entries) > 0 {
+			system = d.systemLogs.snapshot()
+		}
+		if len(d.technicalLogs) > 0 {
+			technical = d.technicalLogs
+		}
+	}
+	panel.Recent = append(slices.Clone(system), technical...)
 	slices.Reverse(panel.Recent)
 	slices.SortStableFunc(panel.Recent, func(a, b server.ActivityEntry) int {
 		return time.UnixMilli(b.At).Compare(time.UnixMilli(a.At))
@@ -463,6 +472,10 @@ func (d *dashboard) drawSystemPanel(screen tcell.Screen, left, right, top, botto
 	if columns < 2 {
 		return
 	}
+	if expanded {
+		d.drawSystemHistory(screen, left+1, right, top+1, bottom, panel.Recent)
+		return
+	}
 	y := top + 1
 	for i, entry := range panel.Recent[:min(len(panel.Recent), server.ActivityPreviewLimit)] {
 		if y == bottom {
@@ -470,15 +483,43 @@ func (d *dashboard) drawSystemPanel(screen tcell.Screen, left, right, top, botto
 		}
 		text := singleLine(entry.Summary)
 		room := bottom - y
-		if expanded {
-			text = time.UnixMilli(entry.At).Format(activityTimeFormat) + " " + text
-		} else if i+1 < len(panel.Recent) {
+		if i+1 < len(panel.Recent) {
 			room = min(room, 3)
 		}
 		for _, line := range wrapSystemEntry(text, columns, room) {
 			put(screen, left+1, y, right, bright, line)
 			y++
 		}
+	}
+}
+
+func (d *dashboard) drawSystemHistory(screen tcell.Screen, left, right, top, bottom int, entries []server.ActivityEntry) {
+	var lines []string
+	for _, entry := range entries {
+		text := time.UnixMilli(entry.At).Format(activityTimeFormat) + " " + singleLine(entry.Summary)
+		lines = append(lines, wrapSystemEntry(text, right-left, len(text))...)
+	}
+	if len(lines) == 0 {
+		if top < bottom {
+			put(screen, left, top, right, muted, tr(d.lang, "暂无记录", "No entries"))
+		}
+		return
+	}
+	room := bottom - top
+	if room < 1 {
+		return
+	}
+	if room > 1 {
+		room--
+	}
+	d.detailOffset = min(d.detailOffset, max(0, len(lines)-room))
+	end := min(len(lines), d.detailOffset+room)
+	for i, line := range lines[d.detailOffset:end] {
+		put(screen, left, top+i, right, bright, line)
+	}
+	if top+room < bottom {
+		hint := tr(d.lang, "↑↓ 滚动 · PgUp/PgDn 翻页", "↑↓ Scroll · PgUp/PgDn Page")
+		put(screen, left, bottom-1, right, muted, fmt.Sprintf("%d–%d/%d  %s", d.detailOffset+1, end, len(lines), hint))
 	}
 }
 
