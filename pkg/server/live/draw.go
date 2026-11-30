@@ -15,6 +15,7 @@ import (
 	"link-chat/pkg/i18n"
 	"link-chat/pkg/server"
 	"link-chat/pkg/tui/anim"
+	"link-chat/pkg/tui/widget"
 )
 
 var categoryColor = map[server.ActivityCategory]tcell.Color{
@@ -40,16 +41,15 @@ func put(screen tcell.Screen, x, y, limit int, style tcell.Style, text string) i
 	if x >= limit {
 		return x
 	}
-	text = runewidth.Truncate(singleLine(text), limit-x, "…")
+	text = clipText(text, limit-x)
 	screen.PutStrStyled(x, y, text, style)
-	return x + runewidth.StringWidth(text)
-}
-
-func drawDivider(screen tcell.Screen, y, width int) {
-	drawRule(screen, 0, y, width, muted)
+	return x + uniseg.StringWidth(text)
 }
 
 func drawRule(screen tcell.Screen, x, y, width int, style tcell.Style) {
+	if width <= 0 {
+		return
+	}
 	const glyph = "─"
 	// Use the same cell widths as tcell. The console locale may make
 	// go-runewidth measure these glyphs differently from the renderer.
@@ -72,11 +72,11 @@ func (d *dashboard) draw(screen tcell.Screen, now time.Time) {
 	screen.Show()
 }
 
-func (d *dashboard) paint(screen tcell.Screen, now time.Time) {
+func (d *dashboard) paint(screen tcell.Screen, now time.Time) []workspacePane {
 	w, h := screen.Size()
 	screen.Clear()
 	if w < 2 || h < 1 {
-		return
+		return nil
 	}
 	title := tr(d.lang, "实况", "Live")
 	online, vipOnline, vipTotal := 0, 0, 0
@@ -97,11 +97,17 @@ func (d *dashboard) paint(screen tcell.Screen, now time.Time) {
 	topRight := d.drawDashboardTools(screen, w, now, 3+uniseg.StringWidth(title+stats))
 	if d.page != noDetails {
 		d.drawDetails(screen, now, topRight, w, h)
-		return
+		return detailWorkspacePanes(w, h)
 	}
 	if d.systemExpanded {
-		d.drawSystemPanel(screen, 0, w, 0, h, topRight, true)
-		return
+		put(screen, 1, 0, topRight, accent.Bold(true), tr(d.lang, "系统日志", "System logs"))
+		panes := detailWorkspacePanes(w, h)
+		body := paneContent(panes[0].bounds)
+		if !body.Empty() {
+			d.drawSystemPanel(screen, body.X-1, body.X+body.W, body.Y, body.Y+body.H, body.X+body.W, true)
+			drawWorkspaceFrame(screen, panes[0].bounds, workspaceBorder)
+		}
+		return panes
 	}
 	x := put(screen, 1, 0, topRight, accent.Bold(true), title)
 	uptime := fmt.Sprintf(tr(d.lang, "  │  运行 %s", "  │  Uptime %s"), since(now, d.stats.StartedAt, d.lang))
@@ -122,30 +128,36 @@ func (d *dashboard) paint(screen tcell.Screen, now time.Time) {
 		put(screen, x, 0, topRight, bright, stats)
 	}
 	if h < 6 {
-		return
+		return []workspacePane{{bounds: widget.Rect{W: w, H: 1}}}
 	}
 
-	divider, split := dashboardBody(w, h)
-	drawDivider(screen, 1, w)
-	drawDivider(screen, divider, w)
-
-	if split < w {
-		for y := 2; y < divider; y++ {
-			screen.PutStrStyled(split, y, "│", muted)
+	layout := dashboardWorkspace(w, h)
+	users := paneContent(layout.users)
+	channels := paneContent(layout.channels)
+	if !users.Empty() {
+		put(screen, users.X+1, users.Y, users.X+users.W, accent.Bold(true), tr(d.lang, "用户", "Users"))
+		if users.W >= 35 {
+			x := put(screen, users.X+8, users.Y, users.X+users.W, tcell.StyleDefault.Foreground(tcell.ColorLightGreen), tr(d.lang, "浅绿新登录", "New login"))
+			put(screen, x+2, users.Y, users.X+users.W, tcell.StyleDefault.Foreground(tcell.ColorGreen), tr(d.lang, "深绿长在线", "Long online"))
 		}
-		put(screen, split+2, 2, w, accent.Bold(true), tr(d.lang, "活跃频道", "Active channels"))
 	}
-	put(screen, 1, 2, split, accent.Bold(true), tr(d.lang, "用户", "Users"))
-	if split >= 32 {
-		x := put(screen, 8, 2, split, tcell.StyleDefault.Foreground(tcell.ColorLightGreen), tr(d.lang, "浅绿新登录", "New login"))
-		put(screen, x+2, 2, split, tcell.StyleDefault.Foreground(tcell.ColorGreen), tr(d.lang, "深绿长在线", "Long online"))
+	if !channels.Empty() {
+		put(screen, channels.X+1, channels.Y, channels.X+channels.W, accent.Bold(true), tr(d.lang, "活跃频道", "Active channels"))
 	}
-	userRows, more := d.drawUsers(screen, split, divider, now)
-	channelRows := d.drawChannels(screen, split, divider, w, now)
-	if !d.still {
-		d.drawLinks(screen, now, userRows, channelRows, more, split)
+	userRows, more, userItems := d.drawUsers(screen, widget.Rect{X: users.X + 1, Y: users.Y + 1, W: max(0, users.W-2), H: max(0, users.H-1)}, now)
+	channelRows, channelItems := d.drawChannels(screen, widget.Rect{X: channels.X, Y: channels.Y + 1, W: channels.W, H: max(0, channels.H-1)}, now)
+	if !d.still && !users.Empty() {
+		d.drawLinks(screen, now, userRows, channelRows, more, users.X, layout.channels.X-1)
 	}
-	d.drawPanels(screen, w, h, divider+1)
+	panes := []workspacePane{{bounds: layout.users, items: userItems}, {bounds: layout.channels, items: channelItems}}
+	for i, bounds := range layout.activity {
+		d.drawActivityPanel(screen, bounds, server.ActivityCategories()[i])
+		panes = append(panes, workspacePane{bounds: bounds})
+	}
+	for _, pane := range panes {
+		drawWorkspaceFrame(screen, pane.bounds, workspaceBorder)
+	}
+	return append(panes, workspacePane{bounds: widget.Rect{W: w, H: 1}})
 }
 
 // The clock has a fixed place even when the status text needs to be clipped.
@@ -182,60 +194,8 @@ func (d *dashboard) drawDashboardTools(screen tcell.Screen, width int, now time.
 	return right
 }
 
-func dashboardBody(w, h int) (divider, split int) {
-	divider = h - min(server.ActivityPreviewLimit+1, max(2, h/3)) - 1
-	split = w
-	if w >= 38 {
-		split = w - min(26, max(15, w/5))
-	}
-	return divider, split
-}
-
-func (d *dashboard) drawUsers(screen tcell.Screen, width, end int, now time.Time) (map[string]point, *point) {
-	users := d.orderedUsers()
-	rows := make(map[string]point)
-	if end < 5 {
-		return rows, nil
-	}
-	type placement struct {
-		id string
-		at point
-	}
-	var placed []placement
-	x, y := 1, 3
-	for _, id := range users {
-		slot := min(width-1, max(7, runewidth.StringWidth(d.users[id].Name)+3))
-		if x > 1 && x+slot > width {
-			x, y = 1, y+2
-		}
-		if y+1 >= end {
-			break
-		}
-		placed = append(placed, placement{id, point{x, y}})
-		x += slot
-	}
-	var more *point
-	if len(placed) < len(users) {
-		last := placed[len(placed)-1].at.y
-		placed = slices.DeleteFunc(placed, func(p placement) bool { return p.at.y == last })
-		put(screen, 1, last, width, muted, fmt.Sprintf(tr(d.lang, "还有 %d 人", "%d more users"), len(users)-len(placed)))
-		more = &point{1, last + 1}
-	}
-	for _, p := range placed {
-		u := d.users[p.id]
-		style := userStyle(u, now)
-		if !d.still && d.vipExpiries[u.ID] > now.UnixMilli() {
-			drawVIPName(screen, p.at, width, u, style, now)
-		} else {
-			put(screen, p.at.x, p.at.y, width, style, u.Name)
-		}
-		rows[p.id] = point{p.at.x, p.at.y + 1}
-	}
-	return rows, more
-}
-
 func drawVIPName(screen tcell.Screen, at point, limit int, user server.LiveUser, style tcell.Style, now time.Time) {
-	name := runewidth.Truncate(singleLine(user.Name), limit-at.x, "…")
+	name := clipText(user.Name, limit-at.x)
 	width := uniseg.StringWidth(name)
 	age := time.Duration(now.UnixMilli()%vipUserSweep.Cycle().Milliseconds())*time.Millisecond +
 		time.Duration(at.x*19+at.y*61)*time.Millisecond
@@ -292,16 +252,16 @@ func userStyle(user server.LiveUser, now time.Time) tcell.Style {
 	return tcell.StyleDefault.Foreground(color)
 }
 
-func (d *dashboard) drawChannels(screen tcell.Screen, split, end, width int, now time.Time) map[string]point {
+func (d *dashboard) drawChannels(screen tcell.Screen, area widget.Rect, now time.Time) (map[string]point, []widget.Rect) {
 	type item struct {
 		id string
 		channelBox
 	}
 	var channels []item
 	rows := make(map[string]point)
-	limit := max(0, end-3) / 3
-	if split == width || limit == 0 {
-		return rows
+	limit := area.H / 3
+	if area.W < 8 || limit == 0 {
+		return rows, nil
 	}
 	order := func(a, b item) int {
 		if a.at.Equal(b.at) {
@@ -320,8 +280,7 @@ func (d *dashboard) drawChannels(screen tcell.Screen, split, end, width int, now
 			channels = channels[:min(len(channels), limit)]
 		}
 	}
-	leftWidth := uniseg.StringWidth("┌")
-	right := width - 1 - uniseg.StringWidth("┐")
+	var boxes []widget.Rect
 	for i, ch := range channels {
 		style := accent
 		switch age := now.Sub(ch.at); {
@@ -330,24 +289,17 @@ func (d *dashboard) drawChannels(screen tcell.Screen, split, end, width int, now
 		case age >= 5*time.Second:
 			style = tcell.StyleDefault.Foreground(tcell.ColorTeal)
 		}
-		x, y := split+2, 3+i*3
-		// Borders are drawn as cells. The locale-dependent text ellipsis is
-		// only for the channel name, never the frame or its corners.
-		screen.PutStrStyled(x, y, "┌", style)
-		drawRule(screen, x+leftWidth, y, right-x-leftWidth, style)
-		screen.PutStrStyled(right, y, "┐", style)
-		screen.PutStrStyled(x, y+1, "│", style)
-		put(screen, x+leftWidth+1, y+1, right-1, style, "#"+ch.name)
-		screen.PutStrStyled(right, y+1, "│", style)
-		screen.PutStrStyled(x, y+2, "└", style)
-		drawRule(screen, x+leftWidth, y+2, right-x-leftWidth, style)
-		screen.PutStrStyled(right, y+2, "┘", style)
-		rows[ch.id] = point{x - 1, y + 1}
+		box := widget.Rect{X: area.X + 1, Y: area.Y + i*3, W: area.W - 1, H: 3}
+		drawWorkspaceFrame(screen, box, style)
+		body := paneContent(box)
+		put(screen, body.X, body.Y, body.X+body.W, style, "#"+ch.name)
+		rows[ch.id] = point{area.X, body.Y}
+		boxes = append(boxes, box)
 	}
-	return rows
+	return rows, boxes
 }
 
-func (d *dashboard) drawLinks(screen tcell.Screen, now time.Time, users, channels map[string]point, more *point, split int) {
+func (d *dashboard) drawLinks(screen tcell.Screen, now time.Time, users, channels map[string]point, more *point, userGutter, channelGutter int) {
 	d.links = slices.DeleteFunc(d.links, func(link linkAnimation) bool { return now.Sub(link.at) >= linkDuration })
 	for _, link := range d.links {
 		from, shown := users[link.from]
@@ -367,9 +319,9 @@ func (d *dashboard) drawLinks(screen tcell.Screen, now time.Time, users, channel
 			}
 			to = *more
 		}
-		elbow := 0
+		elbow := userGutter
 		if link.channel != "" {
-			elbow = split
+			elbow = channelGutter
 		}
 		link.draw(screen, now, linkPath(from, to, elbow))
 	}
@@ -411,6 +363,9 @@ func (link linkAnimation) draw(screen tcell.Screen, now time.Time, path []point)
 	arrived := head == len(path)
 	path = path[min(tail, head):head]
 	for i, p := range path {
+		if glyph, _, _ := screen.Get(p.x, p.y); glyph != "" && glyph != " " {
+			continue
+		}
 		mask := 0
 		if i > 0 {
 			mask |= direction(p, path[i-1])
@@ -456,33 +411,28 @@ func direction(from, to point) int {
 	}
 }
 
-func (d *dashboard) drawPanels(screen tcell.Screen, width, height, start int) {
-	categories := server.ActivityCategories()
-	for i, category := range categories {
-		left, end := panelBounds(width, i)
-		if i != 0 {
-			for y := start; y < height; y++ {
-				screen.PutStrStyled(left, y, "│", muted)
-			}
+func (d *dashboard) drawActivityPanel(screen tcell.Screen, bounds widget.Rect, category server.ActivityCategory) {
+	body := paneContent(bounds)
+	if body.Empty() {
+		return
+	}
+	end := body.X + body.W
+	if category == server.ActivitySystem {
+		d.drawSystemPanel(screen, body.X-1, end, body.Y, body.Y+body.H, end, false)
+		return
+	}
+	panel := d.panels[category]
+	style := tcell.StyleDefault.Foreground(categoryColor[category]).Bold(true)
+	put(screen, body.X, body.Y, end, style, fmt.Sprintf("%s %d", categoryName(d.lang, category), panel.Total))
+	for row := 0; row < min(body.H-1, len(panel.Recent)); row++ {
+		entry := panel.Recent[len(panel.Recent)-1-row]
+		text := entry.Summary
+		if body.W >= 28 {
+			text = time.UnixMilli(entry.At).Format(activityTimeFormat) + " " + text
 		}
-		if category == server.ActivitySystem {
-			d.drawSystemPanel(screen, left, width, start, height, width, false)
-			continue
-		}
-		panel := d.panels[category]
-		style := tcell.StyleDefault.Foreground(categoryColor[category]).Bold(true)
-		put(screen, left+1, start, end, style, fmt.Sprintf("%s %d", categoryName(d.lang, category), panel.Total))
-		for row := 0; row < min(height-start-1, len(panel.Recent)); row++ {
-			entry := panel.Recent[len(panel.Recent)-1-row]
-			text := entry.Summary
-			if end-left >= 30 {
-				text = time.UnixMilli(entry.At).Format(activityTimeFormat) + " " + text
-			}
-			put(screen, left+1, start+1+row, end, bright, text)
-		}
+		put(screen, body.X, body.Y+1+row, end, bright, text)
 	}
 }
-
 func panelBounds(width, i int) (left, right int) {
 	sharedWidth := width * 3 / 4
 	if width >= 72 {

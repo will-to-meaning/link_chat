@@ -2,6 +2,7 @@ package live
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -12,59 +13,64 @@ import (
 
 	"link-chat/pkg/i18n"
 	"link-chat/pkg/server"
+	"link-chat/pkg/tui/widget"
 )
 
-func TestDashboardDividersFillScreen(t *testing.T) {
+func TestWorkspaceFramesFitInBothConsoleWidths(t *testing.T) {
 	previousTextWidth := runewidth.DefaultCondition.EastAsianWidth
 	previousScreenWidth := uniseg.EastAsianAmbiguousWidth
 	t.Cleanup(func() {
 		runewidth.DefaultCondition.EastAsianWidth = previousTextWidth
 		uniseg.EastAsianAmbiguousWidth = previousScreenWidth
 	})
-	// A CJK console code page can make go-runewidth count ambiguous
-	// characters as wide even when tcell renders them as narrow.
 	runewidth.DefaultCondition.EastAsianWidth = true
-
-	const height = 14
+	const height = 24
 	for _, glyphWidth := range []int{1, 2} {
 		uniseg.EastAsianAmbiguousWidth = glyphWidth
-		for _, width := range []int{80, 81} {
+		for _, width := range []int{45, 80, 81} {
 			t.Run(fmt.Sprintf("glyphWidth=%d/screenWidth=%d", glyphWidth, width), func(t *testing.T) {
 				screen := simulationScreen(t, width, height)
 				now := time.Now()
 				d := dashboard{channels: map[string]channelBox{"room": {name: "test_39-room", at: now}}}
-				d.draw(screen, now)
-
-				for _, y := range []int{1, 9} {
-					for x := 0; x < width; {
-						r, _, _, cells := screen.GetContent(x, y)
-						want := '─'
-						if width-x < glyphWidth {
-							want = '-'
+				panes := d.paint(screen, now)
+				check := func(box widget.Rect) {
+					t.Helper()
+					left, right := box.X, box.X+box.W-uniseg.StringWidth("╮")
+					for _, corner := range []struct {
+						x, y  int
+						glyph rune
+					}{
+						{left, box.Y, '╭'}, {right, box.Y, '╮'}, {left, box.Y + box.H - 1, '╰'}, {right, box.Y + box.H - 1, '╯'},
+					} {
+						r, _, _, cells := screen.GetContent(corner.x, corner.y)
+						if r != corner.glyph || corner.x+cells > box.X+box.W {
+							t.Fatalf("corner (%d,%d)=%q width=%d, want %q", corner.x, corner.y, r, cells, corner.glyph)
 						}
-						if r != want || cells < 1 || x+cells > width {
-							t.Fatalf("cell (%d, %d) = %q (%d columns), want %q within the screen", x, y, r, cells, want)
-						}
-						x += cells
 					}
 				}
-				_, split := dashboardBody(width, height)
-				left, right := split+2, width-1-glyphWidth
-				for i, border := range []struct{ left, right rune }{
-					{'\u250c', '\u2510'}, {'\u2502', '\u2502'}, {'\u2514', '\u2518'},
-				} {
-					y := 3 + i
-					first, _, _, _ := screen.GetContent(left, y)
-					last, _, _, _ := screen.GetContent(right, y)
-					if first != border.left || last != border.right {
-						t.Fatalf("channel frame row %d: got %q/%q, want %q/%q", y, first, last, border.left, border.right)
+				for _, pane := range panes {
+					if pane.bounds.H >= 3 {
+						check(pane.bounds)
 					}
+					for _, item := range pane.items {
+						if item.H >= 3 {
+							check(item)
+						}
+					}
+				}
+				body := screenTextAfterShow(screen)
+				if !strings.Contains(body, "#test_") || strings.Contains(body, "─…") {
+					t.Fatalf("bad frame: %s", body)
 				}
 			})
 		}
 	}
 }
 
+func screenTextAfterShow(screen tcell.SimulationScreen) string {
+	screen.Show()
+	return screenText(screen)
+}
 func TestDashboardTopClockHasSecondPrecision(t *testing.T) {
 	screen := simulationScreen(t, 50, 15)
 	d := dashboard{}
@@ -104,12 +110,13 @@ func TestDashboardVIPCountAndShimmer(t *testing.T) {
 		}
 	}
 	screen := simulationScreen(t, 100, 16)
-	rows, _ := d.drawUsers(screen, 100, 12, now)
+	area := widget.Rect{W: 100, H: 12}
+	rows, _, _ := d.drawUsers(screen, area, now)
 	for _, id := range []string{"online", "offline", "expired"} {
 		p := rows[id]
 		// Put the band over the second cell after applying the same spacing offset as the row.
 		age := 400*time.Millisecond - time.Duration(p.x*19+(p.y-1)*61)*time.Millisecond
-		d.drawUsers(screen, 100, 12, now.Add(age))
+		d.drawUsers(screen, area, now.Add(vipUserSweep.Cycle()+age))
 		_, _, style, _ := screen.GetContent(p.x+1, p.y-1)
 		fg, _, _ := style.Decompose()
 		r, g, b := fg.RGB()
@@ -230,7 +237,7 @@ func TestDashboardDetailsShowConnectionAndRecentChannelData(t *testing.T) {
 	}
 }
 
-func TestDashboardUserGridAndOverflow(t *testing.T) {
+func TestDashboardScatterAndOverflow(t *testing.T) {
 	screen := simulationScreen(t, 80, 14)
 	now := time.Now()
 	d := dashboard{users: make(map[string]server.LiveUser)}
@@ -245,7 +252,8 @@ func TestDashboardUserGridAndOverflow(t *testing.T) {
 	} {
 		d.users[user.ID] = user
 	}
-	rows, overflow := d.drawUsers(screen, 64, 9, now)
+	area := widget.Rect{X: 1, Y: 3, W: 62, H: 8}
+	rows, overflow, items := d.drawUsers(screen, area, now)
 	screen.Show()
 	if overflow == nil {
 		t.Fatal("missing overflow anchor")
@@ -267,8 +275,21 @@ func TestDashboardUserGridAndOverflow(t *testing.T) {
 			t.Fatalf("%s: initial %q, color %v", expected.id, letter, fg)
 		}
 	}
-	if rows["alice"].x >= rows["bob"].x || rows["bob"].x >= rows["carol"].x {
-		t.Fatalf("grid order: %v", rows)
+	for i, item := range items {
+		for _, next := range items[i+1:] {
+			if item.Y == next.Y && item.X < next.X+next.W && next.X < item.X+item.W {
+				t.Fatalf("scattered names overlap: %+v and %+v", item, next)
+			}
+		}
+	}
+	again, _, _ := d.drawUsers(screen, area, now.Add(time.Second))
+	if !maps.Equal(rows, again) {
+		t.Fatal("the layout moved when only time advanced")
+	}
+	d.scatterSeed, d.scatter = 42, nil
+	different, _, _ := d.drawUsers(screen, area, now)
+	if maps.Equal(rows, different) {
+		t.Fatal("different layout seeds produced the same placement")
 	}
 }
 

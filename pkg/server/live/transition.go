@@ -64,7 +64,7 @@ func (t *dashboardTransition) drawShutdown(screen tcell.Screen, d *dashboard, no
 	}
 
 	screen.Clear()
-	if !d.still && elapsed < shutdownBackgroundEnd {
+	if !d.still {
 		w, h := screen.Size()
 		if t.background.width != w || t.background.height != h || !t.background.captured {
 			t.background.capture(screen, d, t.stopping)
@@ -83,7 +83,7 @@ func (t *dashboardTransition) drawShutdown(screen tcell.Screen, d *dashboard, no
 	}
 	// The sweep sets the presentation speed; the server still controls which
 	// checkpoint may be shown, including the final 100 percent.
-	clock := fraction(elapsed, shutdownSweep)
+	clock := fraction(elapsed, max(shutdownSweep, t.background.duration))
 	visual := int(100 * (.64*clock + .36*anim.EaseOutCubic(clock)))
 	if d.still {
 		visual = target
@@ -93,7 +93,17 @@ func (t *dashboardTransition) drawShutdown(screen tcell.Screen, d *dashboard, no
 		t.curtainAt = now.Add(completionPause)
 	}
 
-	drawShutdownProgress(screen, t.progress, detail, elapsed, !d.still, d.lang)
+	if !d.still && elapsed < t.background.duration {
+		// Keep the progress caption clear of the usernames and channel boxes
+		// until their own closing animations have finished.
+		w, h := screen.Size()
+		if h > 1 {
+			label := fmt.Sprintf(tr(d.lang, "正在关停 %d%% · %s", "Shutting down %d%% · %s"), t.progress, detail)
+			centerText(screen, 0, w, 1, label, accent.Bold(true))
+		}
+	} else {
+		drawShutdownProgress(screen, t.progress, detail, elapsed, !d.still, d.lang)
+	}
 	screen.Show()
 	return false
 }
@@ -101,13 +111,14 @@ func (t *dashboardTransition) drawShutdown(screen tcell.Screen, d *dashboard, no
 type shutdownFrame struct {
 	width, height int
 	captured      bool
-	units         []shutdownUnit
+	panes         []shutdownPane
+	duration      time.Duration
 }
 
 type shutdownCell struct {
-	x, y, width int
-	glyph       string
-	style       tcell.Style
+	x, y  int
+	glyph string
+	style tcell.Style
 }
 
 type shutdownUnit struct {
@@ -116,126 +127,111 @@ type shutdownUnit struct {
 }
 
 type shutdownPane struct {
-	items  [][]shutdownCell
-	header []shutdownCell
-	weight int
+	bounds       widget.Rect
+	decor        []shutdownCell
+	items        []shutdownUnit
+	closeAt, end time.Duration
 }
 
-func shutdownRow(screen tcell.Screen, left, right, y int) []shutdownCell {
+func captureCells(screen tcell.Screen, bounds widget.Rect, exclude []widget.Rect) []shutdownCell {
 	var cells []shutdownCell
-	for x := left; x < right; {
-		glyph, style, width := screen.Get(x, y)
-		width = max(1, width)
-		if glyph != "" && (glyph != " " || style != tcell.StyleDefault) {
-			cells = append(cells, shutdownCell{x, y, width, glyph, style})
+	for y := bounds.Y; y < bounds.Y+bounds.H; y++ {
+		for x := bounds.X; x < bounds.X+bounds.W; {
+			glyph, style, width := screen.Get(x, y)
+			excluded := false
+			for _, r := range exclude {
+				if x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H {
+					excluded = true
+					break
+				}
+			}
+			if !excluded && glyph != "" && (glyph != " " || style != tcell.StyleDefault) {
+				cells = append(cells, shutdownCell{x, y, glyph, style})
+			}
+			x += max(1, width)
 		}
-		x += width
 	}
 	return cells
-}
-
-func shutdownRows(screen tcell.Screen, left, right, top, bottom, weight int) shutdownPane {
-	pane := shutdownPane{weight: weight}
-	if top >= bottom || left >= right {
-		return pane
-	}
-	pane.header = shutdownRow(screen, left, right, top)
-	for y := top + 1; y < bottom; y++ {
-		if row := shutdownRow(screen, left, right, y); len(row) > 0 {
-			pane.items = append(pane.items, row)
-		}
-	}
-	return pane
 }
 
 func (frame *shutdownFrame) capture(screen tcell.Screen, d *dashboard, stoppedAt time.Time) {
 	frame.width, frame.height = screen.Size()
 	frame.captured = true
-	frame.units = frame.units[:0]
+	frame.panes = nil
+	frame.duration = 0
 
-	// Exclude in-flight message traces when recording the settled layout.
 	display := *d
 	display.links = nil
-	display.paint(screen, stoppedAt)
-	w, h := frame.width, frame.height
-	var panes []shutdownPane
-	if d.page != noDetails || d.systemExpanded || h < 6 {
-		panes = append(panes, shutdownRows(screen, 0, w, 0, h, 1))
-	} else {
-		divider, split := dashboardBody(w, h)
-		users := shutdownPane{header: shutdownRow(screen, 0, split, 2), weight: 4}
-		for y := 3; y < divider; y++ {
-			row := shutdownRow(screen, 0, split, y)
-			// Usernames are separated by column gaps. A whole name or the
-			// remaining-users caption stays together as a single unit.
-			start := 0
-			for i := 1; i < len(row); i++ {
-				previous := row[i-1]
-				if row[i].x-previous.x-previous.width >= 2 {
-					users.items = append(users.items, row[start:i])
-					start = i
-				}
+	scene := display.paint(screen, stoppedAt)
+	userBounds := dashboardWorkspace(frame.width, frame.height).users
+	weight := func(p workspacePane) int {
+		if len(p.items) > 0 {
+			if p.bounds == userBounds {
+				return 4
 			}
-			if start < len(row) {
-				users.items = append(users.items, row[start:])
-			}
+			return 3
 		}
-		rng := rand.New(rand.NewPCG(uint64(stoppedAt.UnixNano()), 0))
-		rng.Shuffle(len(users.items), func(i, j int) { users.items[i], users.items[j] = users.items[j], users.items[i] })
-		panes = append(panes, users)
-
-		if split < w {
-			channels := shutdownPane{header: shutdownRow(screen, split, w, 2), weight: 2}
-			for y := 3; y < divider; y++ {
-				channels.header = append(channels.header, shutdownRow(screen, split, split+1, y)...)
-			}
-			for y := 3; y < divider; y += 3 {
-				var box []shutdownCell
-				for row := y; row < min(y+3, divider); row++ {
-					box = append(box, shutdownRow(screen, split+1, w, row)...)
-				}
-				if len(box) > 0 {
-					channels.items = append(channels.items, box)
-				}
-			}
-			panes = append(panes, channels)
-		}
-		for i := range server.ActivityCategories() {
-			left, right := panelBounds(w, i)
-			panes = append(panes, shutdownRows(screen, left, right, divider+1, h, 1))
-		}
-		bands := shutdownPane{weight: 1}
-		bands.items = append(bands.items, shutdownRow(screen, 0, w, divider), shutdownRow(screen, 0, w, 1))
-		bands.header = shutdownRow(screen, 0, w, 0)
-		panes = append(panes, bands)
+		return 1
 	}
-
 	totalWeight := 0
-	for _, pane := range panes {
-		totalWeight += pane.weight
-	}
-	var start time.Duration
-	for _, pane := range panes {
-		duration := shutdownBackgroundEnd * time.Duration(pane.weight) / time.Duration(totalWeight)
-		for i, cells := range pane.items {
-			until := start + duration*time.Duration(i+1)/time.Duration(len(pane.items)+1)
-			frame.units = append(frame.units, shutdownUnit{cells, until})
+	for _, pane := range scene {
+		if !pane.bounds.Empty() {
+			totalWeight += weight(pane)
 		}
-		start += duration
-		frame.units = append(frame.units, shutdownUnit{pane.header, start})
+	}
+	rng := rand.New(rand.NewPCG(uint64(stoppedAt.UnixNano()), 0))
+	for i, p := range scene {
+		if p.bounds.Empty() {
+			continue
+		}
+		pane := shutdownPane{bounds: p.bounds, decor: captureCells(screen, p.bounds, p.items)}
+		for _, item := range p.items {
+			if cells := captureCells(screen, item, nil); len(cells) > 0 {
+				pane.items = append(pane.items, shutdownUnit{cells: cells})
+			}
+		}
+		if i == 0 {
+			rng.Shuffle(len(pane.items), func(a, b int) { pane.items[a], pane.items[b] = pane.items[b], pane.items[a] })
+		}
+		allocated := shutdownBackgroundEnd * time.Duration(weight(p)) / time.Duration(totalWeight)
+		closeDuration := allocated
+		if len(pane.items) > 0 {
+			closeDuration = 140 * time.Millisecond
+			step := max(time.Second/30, (allocated-closeDuration)/time.Duration(len(pane.items)+1))
+			for j := range pane.items {
+				pane.items[j].until = frame.duration + time.Duration(j+1)*step
+			}
+			pane.closeAt = frame.duration + time.Duration(len(pane.items)+1)*step
+		} else {
+			pane.closeAt = frame.duration
+		}
+		pane.end = pane.closeAt + closeDuration
+		frame.panes = append(frame.panes, pane)
+		frame.duration = pane.end
 	}
 }
 
 func (frame shutdownFrame) draw(screen tcell.Screen, elapsed time.Duration) {
-	for _, unit := range frame.units {
-		if elapsed < unit.until {
-			for _, cell := range unit.cells {
-				screen.Put(cell.x, cell.y, cell.glyph, cell.style)
+	drawCells := func(cells []shutdownCell) {
+		for _, cell := range cells {
+			screen.Put(cell.x, cell.y, cell.glyph, cell.style)
+		}
+	}
+	for _, pane := range frame.panes {
+		switch {
+		case elapsed >= pane.end:
+		case elapsed >= pane.closeAt:
+			paintCRTEdges(screen, pane.bounds, 1-fraction(elapsed-pane.closeAt, pane.end-pane.closeAt))
+		default:
+			drawCells(pane.decor)
+			for _, unit := range pane.items {
+				if elapsed < unit.until {
+					drawCells(unit.cells)
+				}
 			}
 		}
 	}
 }
-
 func shutdownCheckpoint(phase server.ShutdownPhase, lang i18n.Lang) (int, string) {
 	switch phase {
 	case server.ShutdownNotifying:
@@ -313,43 +309,38 @@ func centerText(screen tcell.Screen, x, width, y int, text string, style tcell.S
 func drawCRT(screen tcell.Screen, openness float64) {
 	screen.Fill(' ', tcell.StyleDefault.Background(tcell.ColorBlack))
 	w, h := screen.Size()
-	if openness > 0 && w > 0 && h > 0 {
-		const flash = 0.25
-		if openness < flash {
-			length := max(1, int(math.Round(float64(w)*openness/flash)))
-			drawRule(screen, (w-length)/2, (h-1)/2, length, bright.Background(tcell.ColorBlack).Bold(true))
-		} else {
-			spread := anim.EaseOutCubic((openness - flash) / (1 - flash))
-			upper := int(math.Round(float64((h-1)/2) * (1 - spread)))
-			lower := h - 1 - upper
-			edge := accent.Background(tcell.ColorBlack).Bold(true)
-			drawRule(screen, 0, upper, w, edge)
-			if lower != upper {
-				drawRule(screen, 0, lower, w, edge)
-			}
-		}
-	}
+	paintCRTEdges(screen, widget.Rect{W: w, H: h}, openness)
 	screen.Show()
 }
 
-func (d *dashboard) drawModules(screen tcell.Screen, now time.Time, openness float64) {
-	d.paint(screen, now)
-	w, h := screen.Size()
-	clip := func(index int, region widget.Rect) {
-		visible := anim.EaseOutCubic((openness - 0.074*float64(index)) / 0.48)
-		clipModule(screen, region, visible)
+func paintCRTEdges(screen tcell.Screen, r widget.Rect, openness float64) {
+	if openness <= 0 || r.Empty() {
+		return
 	}
-	if d.systemExpanded || h < 6 {
-		clip(0, widget.Rect{W: w, H: h})
-	} else {
-		divider, split := dashboardBody(w, h)
-		clip(0, widget.Rect{W: w, H: 2})
-		clip(1, widget.Rect{Y: 2, W: split, H: divider - 2})
-		clip(2, widget.Rect{X: split, Y: 2, W: w - split, H: divider - 2})
-		clip(3, widget.Rect{Y: divider, W: w, H: 1})
-		for i := range server.ActivityCategories() {
-			left, right := panelBounds(w, i)
-			clip(4+i, widget.Rect{X: left, Y: divider + 1, W: right - left, H: h - divider - 1})
+	const flash = 0.25
+	if openness < flash {
+		length := max(1, int(math.Round(float64(r.W)*openness/flash)))
+		drawRule(screen, r.X+(r.W-length)/2, r.Y+(r.H-1)/2, length, bright.Background(tcell.ColorBlack).Bold(true))
+		return
+	}
+	spread := anim.EaseOutCubic((openness - flash) / (1 - flash))
+	upper := int(math.Round(float64((r.H-1)/2) * (1 - spread)))
+	lower := r.H - 1 - upper
+	edge := accent.Background(tcell.ColorBlack).Bold(true)
+	drawRule(screen, r.X, r.Y+upper, r.W, edge)
+	if lower != upper {
+		drawRule(screen, r.X, r.Y+lower, r.W, edge)
+	}
+}
+
+func (d *dashboard) drawModules(screen tcell.Screen, now time.Time, openness float64) {
+	panes := d.paint(screen, now)
+	for i := range panes {
+		pane := panes[(i+len(panes)-1)%len(panes)]
+		visible := anim.EaseOutCubic((openness - 0.071*float64(i)) / 0.52)
+		clipModule(screen, pane.bounds, visible)
+		if visible < 1 {
+			paintCRTEdges(screen, pane.bounds, visible)
 		}
 	}
 	screen.Show()

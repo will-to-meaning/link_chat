@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"sync"
@@ -99,9 +100,10 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 
 	activities := src.SubscribeActivity(eventsCtx)
 	d := dashboard{
-		users:    make(map[string]server.LiveUser),
-		channels: make(map[string]channelBox),
-		panels:   make(map[server.ActivityCategory]server.ActivityPanel),
+		users:       make(map[string]server.LiveUser),
+		scatterSeed: rand.Uint64(),
+		channels:    make(map[string]channelBox),
+		panels:      make(map[server.ActivityCategory]server.ActivityPanel),
 	}
 	d.adminURL, d.simulationEnabled = src.DashboardSimulation()
 	if err := d.load(src); err != nil {
@@ -273,16 +275,17 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 					if paused != nil {
 						display = paused
 					}
-					_, height := screen.Size()
+					width, height := screen.Size()
+					pageHeight := max(1, paneContent(detailWorkspacePanes(width, height)[0].bounds).H)
 					switch event.Key() {
 					case tcell.KeyDown:
 						display.detailOffset++
 					case tcell.KeyUp:
 						display.detailOffset = max(0, display.detailOffset-1)
 					case tcell.KeyPgDn:
-						display.detailOffset += max(1, height-2)
+						display.detailOffset += pageHeight
 					case tcell.KeyPgUp:
-						display.detailOffset = max(0, display.detailOffset-max(1, height-2))
+						display.detailOffset = max(0, display.detailOffset-pageHeight)
 					}
 				}
 			}
@@ -389,6 +392,8 @@ type linkAnimation struct {
 
 type dashboard struct {
 	users             map[string]server.LiveUser
+	scatter           *userScatter
+	scatterSeed       uint64
 	vipExpiries       map[string]int64
 	ordered           []string
 	stats             server.LiveStats
@@ -433,6 +438,7 @@ func (d *dashboard) load(src Source) error {
 		d.users[u.ID] = u
 	}
 	d.stats, d.sequence, d.ordered = snap.Stats, snap.Sequence, nil
+	d.scatter = nil
 	if snap.Activity != nil {
 		d.panels = snap.Activity
 	} else {
@@ -453,6 +459,7 @@ func (d *dashboard) apply(a server.Activity) {
 		}
 		delete(d.users, a.Actor.ID)
 		d.ordered = nil
+		d.scatter = nil
 	}
 	d.panels[a.Category] = d.panels[a.Category].Add(entry)
 	if a.Kind == "account.deleted" {
@@ -462,6 +469,7 @@ func (d *dashboard) apply(a server.Activity) {
 		return
 	}
 	u := d.users[a.Actor.ID]
+	nameChanged := u.Name != a.Actor.Name
 	newUser := u.ID == ""
 	u.ActivityUser = a.Actor
 	switch a.Kind {
@@ -475,8 +483,9 @@ func (d *dashboard) apply(a server.Activity) {
 		u.Online, u.OnlineSince = false, 0
 	}
 	d.users[u.ID] = u
-	if newUser {
+	if newUser || nameChanged {
 		d.ordered = nil
+		d.scatter = nil
 	}
 }
 
@@ -515,6 +524,9 @@ func (d *dashboard) orderedUsers() []string {
 			d.ordered = append(d.ordered, id)
 		}
 		slices.SortFunc(d.ordered, func(a, b string) int {
+			if d.users[a].Name == d.users[b].Name {
+				return strings.Compare(a, b)
+			}
 			return strings.Compare(d.users[a].Name, d.users[b].Name)
 		})
 	}

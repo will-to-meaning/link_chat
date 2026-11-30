@@ -159,25 +159,28 @@ func (d *dashboard) filteredLogs() (string, []string) {
 func (d *dashboard) drawDetails(screen tcell.Screen, now time.Time, headerRight, w, h int) {
 	title, rows := d.detailRows(now)
 	put(screen, 1, 0, headerRight, accent.Bold(true), title)
-	if h < 3 {
+	bounds := detailWorkspacePanes(w, h)[0].bounds
+	body := paneContent(bounds)
+	if body.Empty() {
 		return
 	}
-	drawDivider(screen, 1, w)
+	drawWorkspaceFrame(screen, bounds, workspaceBorder)
+	right := body.X + body.W
 	if d.detailError {
-		put(screen, 1, 2, w, muted, tr(d.lang, "暂时无法读取频道成员", "Unable to load channel membership"))
+		put(screen, body.X, body.Y, right, muted, tr(d.lang, "暂时无法读取频道成员", "Unable to load channel membership"))
 		return
 	}
 	if len(rows) == 0 {
-		put(screen, 1, 2, w, muted, tr(d.lang, "暂无记录", "No entries"))
+		put(screen, body.X, body.Y, right, muted, tr(d.lang, "暂无记录", "No entries"))
 		return
 	}
 	var lines []string
 	for _, row := range rows {
-		lines = append(lines, wrapSystemEntry(singleLine(row), w-1, 4)...)
+		lines = append(lines, wrapSystemEntry(singleLine(row), body.W, 4)...)
 	}
-	available := h - 2
+	available := body.H
 	d.detailOffset = min(d.detailOffset, max(0, len(lines)-available))
 	for i, line := range lines[d.detailOffset:min(len(lines), d.detailOffset+available)] {
-		put(screen, 1, 2+i, w, bright, line)
+		put(screen, body.X, body.Y+i, right, bright, line)
 	}
 }

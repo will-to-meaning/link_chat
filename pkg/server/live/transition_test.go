@@ -354,7 +354,7 @@ func TestShutdownWaitsForTeardownBeforeShowingCompletion(t *testing.T) {
 func TestShutdownClosesWholeUnitsOnePaneAtATime(t *testing.T) {
 	screen := simulationScreen(t, 120, 32)
 	now := time.Unix(1700000042, 0)
-	d := dashboard{users: make(map[string]server.LiveUser), channels: map[string]channelBox{"one": {"alpha", now}}}
+	d := dashboard{users: make(map[string]server.LiveUser), channels: map[string]channelBox{"one": {"alpha", now}, "two": {"beta", now}}}
 	names := []string{"user-aa", "user-bb", "user-cc", "user-dd", "user-ee", "user-ff"}
 	for _, name := range names {
 		d.users[name] = server.LiveUser{ActivityUser: server.ActivityUser{ID: name, Name: name}}
@@ -364,7 +364,11 @@ func TestShutdownClosesWholeUnitsOnePaneAtATime(t *testing.T) {
 	if text := screenText(screen); !strings.Contains(text, "正在关停") || !strings.Contains(text, "user-aa") {
 		t.Fatalf("the dashboard and progress should share the initial frame: %s", screenText(screen))
 	}
-	units := timeline.background.units
+	users, channels := timeline.background.panes[0], timeline.background.panes[1]
+	units := users.items
+	if len(units) != len(names) || len(channels.items) != 2 {
+		t.Fatalf("expected individual occupants: users=%d channels=%d", len(units), len(channels.items))
+	}
 	var order []string
 	for _, unit := range units[:len(names)] {
 		var name strings.Builder
@@ -387,9 +391,33 @@ func TestShutdownClosesWholeUnitsOnePaneAtATime(t *testing.T) {
 			t.Fatalf("surviving username changed: got %q instead of %q", got, cell.glyph)
 		}
 	}
-	timeline.drawShutdown(screen, &d, now.Add(units[len(names)].until), server.ShutdownDrained)
+	timeline.drawShutdown(screen, &d, now.Add(users.end), server.ShutdownDrained)
 	if text := screenText(screen); strings.Contains(text, "user-") || !strings.Contains(text, "#alpha") {
 		t.Fatalf("the user pane should close before the channel pane: %s", text)
+	}
+	corner, _, _, _ := screen.GetContent(channels.bounds.X, channels.bounds.Y)
+	if corner != '╭' {
+		t.Fatal("the channel pane should keep its frame while the channels disappear")
+	}
+	timeline.drawShutdown(screen, &d, now.Add(channels.items[0].until), server.ShutdownDrained)
+	if text := screenText(screen); strings.Contains(text, "#alpha") || !strings.Contains(text, "#beta") {
+		t.Fatalf("the first channel should disappear on its own: %s", text)
+	}
+	timeline.drawShutdown(screen, &d, now.Add(channels.closeAt+(channels.end-channels.closeAt)/2), server.ShutdownDrained)
+	x := channels.bounds.X + channels.bounds.W/2
+	lineCount := 0
+	for y := channels.bounds.Y; y < channels.bounds.Y+channels.bounds.H; y++ {
+		if cell, _, _, _ := screen.GetContent(x, y); cell == '─' {
+			lineCount++
+		}
+	}
+	if lineCount != 2 {
+		t.Fatalf("channel pane CRT should have two lines, got %d", lineCount)
+	}
+	for _, small := range timeline.background.panes[2:] {
+		if len(small.items) != 0 {
+			t.Fatal("small panes close without item-by-item removal")
+		}
 	}
 	timeline.drawShutdown(screen, &d, now.Add(shutdownSweep), server.ShutdownDrained)
 	if text := screenText(screen); strings.Contains(text, "实况") || !strings.Contains(text, "关停完成  100%") {
