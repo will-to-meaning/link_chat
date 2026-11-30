@@ -73,6 +73,11 @@ func (a *App) syncSettingsOn(tr *client.Transport) {
 	}
 	if !res.Exists {
 		local := a.cfg.accountSettings()
+		for k, v := range local {
+			if protocol.SettingRequiresVIP(k, v) && !a.vipActive() {
+				delete(local, k)
+			}
+		}
 		a.cfg.cacheAccountSettings(a.st.Username)
 		_ = SaveConfig(a.cfgPath, a.cfg)
 		a.mu.Unlock()
@@ -123,6 +128,7 @@ func (a *App) onSettingsUpdated(tr *client.Transport, data json.RawMessage) {
 	if !a.lockTransport(tr) {
 		return
 	}
+	a.vipSettingsRevision++
 	a.applyOrDefer(res.Settings)
 	a.mu.Unlock()
 }

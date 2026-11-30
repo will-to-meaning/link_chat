@@ -751,6 +751,9 @@ func (a *App) leaveSession(toAccounts bool) {
 
 // clearAccountDataLocked discards cached state owned by the previous account.
 func (a *App) clearAccountDataLocked() {
+	a.resetVIPLocked()
+	a.ui.Me = meState{}
+	a.ui.VIPCenter = vipCenterState{}
 	a.st.Conversations = map[string]*client.Conversation{}
 	a.st.Order = nil
 	a.st.ActiveID = ""

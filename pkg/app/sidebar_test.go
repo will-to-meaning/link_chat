@@ -50,7 +50,7 @@ func selectedLabel(a *App) string {
 		return "+ch"
 	case client.RowEntry:
 		return map[client.EntryID]string{
-			client.EntryFriends: "friends", client.EntryMoments: "moments", client.EntryMe: "me",
+			client.EntryFriends: "friends", client.EntryMoments: "moments", client.EntryMe: "me", client.EntryVIP: "vip",
 		}[r.Entry]
 	}
 	return "<unselectable>"
@@ -61,17 +61,17 @@ func press(a *App, ctx context.Context, k tcell.Key) { a.handleKey(ctx, specialK
 // ---------- 4.2 walking the cursor ----------
 
 // Down walks DMs, then the channels' "new" button and the channels, then the
-// three entries, in one unbroken run.
+// four entries, in one unbroken run.
 func TestDownWalksAcrossSectionsToTheFoot(t *testing.T) {
 	a, ctx := newSidebarApp(t)
-	want := []string{"bob", "carol", "+ch", "design", "general", "friends", "moments", "me"}
+	want := []string{"bob", "carol", "+ch", "design", "general", "friends", "moments", "me", "vip"}
 	for i, w := range want {
 		if got := selectedLabel(a); got != w {
 			t.Fatalf("step %d: cursor on %q, want %q", i, got, w)
 		}
 		press(a, ctx, tcell.KeyDown)
 	}
-	// Down at "me" wraps round to the top: the direct messages' "new" button.
+	// Down at "VIP Center" wraps round to the top: the direct messages' "new" button.
 	if got := selectedLabel(a); got != "+dm" {
 		t.Fatalf("down past the end moved the cursor to %q, want the top", got)
 	}
@@ -80,18 +80,18 @@ func TestDownWalksAcrossSectionsToTheFoot(t *testing.T) {
 // Up is the mirror, and from the top wraps round to the last entry.
 func TestUpWalksBackAndWrapsAtTheTop(t *testing.T) {
 	a, ctx := newSidebarApp(t)
-	for i := 0; i < 7; i++ {
+	for i := 0; i < 8; i++ {
 		press(a, ctx, tcell.KeyDown)
 	}
-	want := []string{"me", "moments", "friends", "general", "design", "+ch", "carol", "bob", "+dm"}
+	want := []string{"vip", "me", "moments", "friends", "general", "design", "+ch", "carol", "bob", "+dm"}
 	for i, w := range want {
 		if got := selectedLabel(a); got != w {
 			t.Fatalf("step %d: cursor on %q, want %q", i, got, w)
 		}
 		press(a, ctx, tcell.KeyUp)
 	}
-	if got := selectedLabel(a); got != "me" {
-		t.Fatalf("up past the top moved the cursor to %q, want me", got)
+	if got := selectedLabel(a); got != "vip" {
+		t.Fatalf("up past the top moved the cursor to %q, want VIP", got)
 	}
 }
 

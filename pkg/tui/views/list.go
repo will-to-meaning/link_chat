@@ -408,6 +408,8 @@ func entryLabel(e client.EntryID, lang i18n.Lang) string {
 		return i18n.EntryMoments.Get(lang)
 	case client.EntryFriends:
 		return i18n.EntryFriends.Get(lang)
+	case client.EntryVIP:
+		return i18n.VIPCenter.Get(lang)
 	default:
 		return i18n.EntryMe.Get(lang)
 	}

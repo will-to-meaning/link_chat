@@ -64,7 +64,7 @@ type Item struct {
 	// "edited" when the message has been edited. Empty if none.
 	Footer string
 	// TextColor and BorderColor are the colour choices the bubble is drawn with
-	// (see MessageColors); "" or "default" is the theme's.
+	// Empty or "default" uses the default color for the sender's side.
 	TextColor, BorderColor string
 	// Avatar and AvatarColor are drawn before an ItemName's text, in the
 	// avatar's colour (spec tui-chat-client / 头像显示).

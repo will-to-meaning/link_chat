@@ -21,6 +21,7 @@ type Source interface {
 	LiveSnapshot() (server.LiveSnapshot, error)
 	ShutdownPhase() server.ShutdownPhase
 	DashboardConnections() []server.OnlineConn
+	DashboardVIPExpiries() (map[string]int64, error)
 	DashboardChannelCounts([]string) (map[string]server.LiveChannel, error)
 	DashboardSimulation() (url string, enabled bool)
 	SetDashboardSimulation(enabled bool)
@@ -329,6 +330,9 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 					}
 				}
 				if paused == nil {
+					if expiries, err := src.DashboardVIPExpiries(); err == nil {
+						d.vipExpiries = expiries
+					}
 					d.refreshDetails(src, now)
 				}
 			}
@@ -349,7 +353,8 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 			}
 			focusAge := now.Sub(confirmFocusAt)
 			linksMoving := d.page == noDetails && !d.systemExpanded && len(d.links) != 0
-			if dirty || paused == nil && (paintedSecond != now.Unix() || linksMoving) || !d.still && confirm.sweeping(focusAge) {
+			vipMoving := d.page == noDetails && !d.systemExpanded && !d.still && len(d.vipExpiries) != 0
+			if dirty || paused == nil && (paintedSecond != now.Unix() || linksMoving || vipMoving) || !d.still && confirm.sweeping(focusAge) {
 				if confirm == quitHidden {
 					display.draw(screen, shownAt)
 				} else {
@@ -384,6 +389,7 @@ type linkAnimation struct {
 
 type dashboard struct {
 	users             map[string]server.LiveUser
+	vipExpiries       map[string]int64
 	ordered           []string
 	stats             server.LiveStats
 	sequence          uint64

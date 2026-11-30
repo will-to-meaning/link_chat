@@ -82,6 +82,7 @@ type Transport struct {
 	viewedChannel string
 	viewChanged   chan struct{}
 	channelUpdate bool
+	vipMembership bool
 
 	closed   chan struct{}
 	closeOne sync.Once
@@ -111,6 +112,12 @@ func (t *Transport) SupportsChannelUpdate() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.channelUpdate
+}
+
+func (t *Transport) SupportsVIP() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.vipMembership
 }
 
 func (t *Transport) setState(s ConnState, err error) {
@@ -318,6 +325,7 @@ func (t *Transport) handshake(ctx context.Context, ws *websocket.Conn) error {
 	}
 	t.mu.Lock()
 	t.channelUpdate = hp.ChannelUpdate
+	t.vipMembership = hp.VIPMembership
 	t.mu.Unlock()
 	return nil
 }

@@ -222,8 +222,7 @@ func (a *App) handleSubKey(ev *tcell.EventKey) {
 			a.previewSetting(key, vals[sub.Original])
 		}
 		if v != a.currentValue(id) {
-			a.uploadSettings(a.applySetting(id, v))
-			a.setStatus(i18n.SetSaved.Get(a.lang), false)
+			a.commitSettingChoice(id, v)
 		}
 		a.foldSub()
 	case k == tcell.KeyEscape || k == back || a.wheelKeyMatches(ev):
@@ -560,9 +559,16 @@ func homeItems() []wheelItem {
 		setting(views.SetMotion, i18n.SetMotion),
 		setting(views.SetLanguage, i18n.WheelLanguage),
 		{Label: i18n.WheelSettings, Run: func(a *App, _ context.Context) { a.openSettings() }},
+		{Label: i18n.VIPCenter, Run: func(a *App, _ context.Context) { a.showEntryPage(client.EntryVIP) }},
+		wiRedeemVIP,
 		wiHelp,
 		{Label: i18n.WheelQuit, Run: func(a *App, _ context.Context) { a.ui.Quitting = true }},
 	}
+}
+
+var wiRedeemVIP = wheelItem{
+	Label: i18n.VIPRedeemPerks,
+	Run:   func(a *App, _ context.Context) { a.openRedeem() },
 }
 
 // chatSettings are the settings that change how a conversation looks.
@@ -803,6 +809,8 @@ func (a *App) wheelItems() []wheelItem {
 				setting(views.SetWheelKey, i18n.SetWheelKey),
 				setting(views.SetRemember, i18n.SetRemember),
 				wiBack)
+		case client.PageVIPCenter:
+			all = []wheelItem{wiRedeemVIP, wiBack}
 		case client.PageSettings, client.PageHelp, client.PageAbout:
 			all = []wheelItem{wiToMe}
 		case client.PageNewDM, client.PageNewChannel:

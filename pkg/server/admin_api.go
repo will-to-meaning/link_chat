@@ -47,6 +47,11 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /admin/api/accounts", s.adminAuth(PermAccountsManage, s.apiAccounts))
 	mux.HandleFunc("POST /admin/api/accounts", s.adminAuth(PermAccountsManage, s.apiCreateAccount))
+	mux.HandleFunc("POST /admin/api/accounts/{id}/vip", s.adminAuth(PermAccountsManage, s.apiChangeVIP))
+	mux.HandleFunc("GET /admin/api/benefit-codes", s.adminAuth(PermAccountsManage, s.apiBenefitCodes))
+	mux.HandleFunc("POST /admin/api/benefit-codes", s.adminAuth(PermAccountsManage, s.apiCreateBenefitCodes))
+	mux.HandleFunc("POST /admin/api/benefit-codes/{id}/revoke", s.adminAuth(PermAccountsManage, s.apiRevokeBenefitCode))
+	mux.HandleFunc("POST /admin/api/benefit-codes/clear-details", s.adminAuth(PermAccountsManage, s.apiClearBenefitDetails))
 	mux.HandleFunc("GET /admin/api/audit", s.adminAuth(PermAccountsManage, s.apiAudit))
 
 	mux.HandleFunc("GET /admin/api/conversations", s.adminAuth(PermChatView, s.apiConversations))
@@ -415,16 +420,22 @@ func (s *Server) apiAccounts(w http.ResponseWriter, r *http.Request, a adminSess
 			return
 		}
 		type accountRow struct {
-			ID       string   `json:"id"`
-			Username string   `json:"username"`
-			Perms    []string `json:"perms"`
-			Super    bool     `json:"super"`
-			Admin    bool     `json:"admin"`
+			ID       string            `json:"id"`
+			Username string            `json:"username"`
+			Perms    []string          `json:"perms"`
+			Super    bool              `json:"super"`
+			Admin    bool              `json:"admin"`
+			VIP      storage.VIPStatus `json:"vip"`
 		}
 		out := make([]accountRow, 0, len(users))
 		for _, u := range users {
 			perms := permList(effectivePerms(u))
-			out = append(out, accountRow{u.ID, u.Username, perms, u.Super, len(perms) != 0})
+			vip, err := s.st.VIP(u.ID)
+			if err != nil {
+				s.writeStorageErr(w, err)
+				return
+			}
+			out = append(out, accountRow{u.ID, u.Username, perms, u.Super, len(perms) != 0, vip})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"users": out, "next": next, "page": page, "last": last})
 		return
@@ -440,9 +451,18 @@ func (s *Server) apiAccounts(w http.ResponseWriter, r *http.Request, a adminSess
 	}
 	online := s.onlineVersions()
 	now := storage.Now()
-	out := make([]userRowRes, 0, len(users))
+	type fullAccountRow struct {
+		userRowRes
+		VIP storage.VIPStatus `json:"vip"`
+	}
+	out := make([]fullAccountRow, 0, len(users))
 	for _, u := range users {
-		out = append(out, s.userRow(u, online[u.ID], names, now))
+		vip, err := s.st.VIP(u.ID)
+		if err != nil {
+			s.writeStorageErr(w, err)
+			return
+		}
+		out = append(out, fullAccountRow{s.userRow(u, online[u.ID], names, now), vip})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": out})
 }

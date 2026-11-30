@@ -134,7 +134,13 @@ func (c Config) Layout() views.Layout {
 		}
 		return ""
 	}
-	lay.SelfText, lay.OtherText = color(c.SelfText), color(c.OtherText)
+	textColor := func(v string) string {
+		if v == "white" {
+			return v
+		}
+		return color(v)
+	}
+	lay.SelfText, lay.OtherText = textColor(c.SelfText), textColor(c.OtherText)
 	lay.SelfBorder, lay.OtherBorder = color(c.SelfBorder), color(c.OtherBorder)
 	return lay
 }
@@ -192,7 +198,9 @@ type App struct {
 	settingsUnsupported bool
 	// pendingSettings are settings from the server that arrived during the
 	// choice mode, applied when it ends.
-	pendingSettings protocol.Settings
+	pendingSettings     protocol.Settings
+	vip                 vipState
+	vipSettingsRevision uint64 // guarded by mu
 	// settingsCallFn replaces the network side of the settings requests in tests.
 	settingsCallFn func(op string, data any) (protocol.Frame, error)
 	// socialCallFn does the same for friends, profiles and moments.
@@ -292,7 +300,8 @@ type UIState struct {
 	Friends friendsState
 	DMPick  dmPickState
 	// Me is the "me" page (see me.go).
-	Me meState
+	Me        meState
+	VIPCenter vipCenterState
 	// pending is a conversation waiting for the cursor to rest on it.
 	pending *pendingSettle
 	// landed is set once the first conversation list after signing in has put
@@ -491,6 +500,9 @@ func New(scr tcell.Screen, cfg Config, cfgPath string) *App {
 		ui:      UIState{Selected: 0},
 	}
 	a.st.ThemeName = cfg.Theme
+	if protocol.SettingRequiresVIP("theme", cfg.Theme) {
+		a.st.ThemeName = theme.DefaultName
+	}
 	a.st.MotionOff = cfg.MotionOff
 	a.st.Lang = string(a.lang)
 	a.st.ServerURL = cfg.Server
@@ -553,7 +565,15 @@ func New(scr tcell.Screen, cfg Config, cfgPath string) *App {
 // capabilities. Capability detection happens once, here
 // (spec tui-design-system / 终端能力降级).
 func (a *App) applyTheme() {
-	p, ok := theme.Resolve(a.st.ThemeName)
+	name := a.st.ThemeName
+	if a.vipLocked("theme", name) {
+		name = theme.DefaultName
+	}
+	a.applyThemeName(name)
+}
+
+func (a *App) applyThemeName(name string) {
+	p, ok := theme.Resolve(name)
 	if !ok {
 		a.setStatus(i18n.SetUnknown.Get(a.lang), true)
 	}
@@ -711,6 +731,7 @@ func (a *App) reportViewedChannel() {
 // tick advances time-dependent UI: the reconnect countdown.
 func (a *App) tick() {
 	a.mu.Lock()
+	a.tickVIPLocked()
 	reconnect := false
 	// A sign-in countdown ends on its own; the panel must open up again without
 	// a keystroke (spec tui-chat-client / 倒计时结束后恢复).
@@ -880,6 +901,8 @@ func (a *App) handleBanned(tr *client.Transport, info protocol.SanctionInfo) {
 		return
 	}
 	previous := a.tr.Swap(nil)
+	a.resetVIPLocked()
+	a.ui.VIPCenter.Redeem = nil
 	a.st.State = client.StateAuthFailed
 	a.st.RetryIn = 0
 	a.st.Token = ""
@@ -997,15 +1020,19 @@ func (a *App) onAuthenticatedLocked(res protocol.AuthRes) {
 	}
 	a.ui.Dialog = views.DialogNone
 	a.st.State = client.StateReady
+	tr := a.tr.Load()
+	a.vip = vipState{supported: tr != nil && tr.SupportsVIP()}
 	a.markDirty()
 
-	tr := a.tr.Load()
 	go a.refreshConversationsOn(tr)
 	if tr != nil {
 		a.resumeHistory(tr)
 	}
 	go a.refreshUsersOn(tr)
-	go a.syncSettingsOn(tr)
+	go func() {
+		a.refreshVIP(tr)
+		a.syncSettingsOn(tr)
+	}()
 	a.loadSocialAfterSignIn()
 }
 
@@ -1280,6 +1307,11 @@ func (a *App) onStateChange(tr *client.Transport, state client.ConnState, err er
 	wasReady := a.st.State == client.StateReady
 	a.st.State = state
 	if state == client.StateDisconnected && wasReady {
+		a.resetVIPLocked()
+		if form := a.ui.VIPCenter.Redeem; form != nil && form.busy {
+			form.busy, form.failed = false, true
+			form.message = i18n.VIPCodeRetry.Get(a.lang)
+		}
 		a.scheduleReconnectLocked()
 	}
 	if err != nil {
@@ -1403,6 +1435,8 @@ func (a *App) onTransportEvent(tr *client.Transport, name string, data json.RawM
 		a.handleSessionReplaced(tr, se)
 	case protocol.EvSettingsUpdated:
 		a.onSettingsUpdated(tr, data)
+	case protocol.EvVIPUpdated:
+		a.onVIPUpdated(tr, data)
 	default:
 		a.onSocialEvent(tr, name, data)
 	}
@@ -1451,6 +1485,8 @@ func (a *App) handleSessionReplaced(tr *client.Transport, ev protocol.SessionRep
 		return
 	}
 	previous := a.tr.Swap(nil)
+	a.resetVIPLocked()
+	a.ui.VIPCenter.Redeem = nil
 	// Stop the reconnect machinery before it can fire.
 	a.st.State = client.StateAuthFailed
 	a.st.RetryIn = 0

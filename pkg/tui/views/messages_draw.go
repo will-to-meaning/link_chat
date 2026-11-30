@@ -69,15 +69,18 @@ func (v Transcript) bubbleRow(c *widget.Canvas, y int, it Item, row int) {
 		side = v.T.BubbleSelf
 	}
 	style := v.T.Base().Foreground(messageColor(v.T, it.BorderColor, side))
-	textStyle := v.T.Base().Foreground(messageColor(v.T, it.TextColor, v.T.Text))
+	fallback := v.T.Text
+	if !it.Boxed {
+		fallback = side
+	}
+	textStyle := messageTextStyle(v.T, it.TextColor, it.Own, fallback)
 
 	// No border — too narrow to afford one, or turned off: the text stands alone,
 	// coloured by side so the two speakers stay apart, unless a text colour was
 	// chosen.
 	if !it.Boxed {
 		if row >= 0 && row < len(it.Lines) {
-			st := v.T.Base().Foreground(messageColor(v.T, it.TextColor, side))
-			c.Text(it.X, y, it.Lines[row], st)
+			c.Text(it.X, y, it.Lines[row], textStyle)
 		}
 		return
 	}

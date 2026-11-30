@@ -25,12 +25,13 @@ const (
 	MeSettings
 	MeHelp
 	MeAbout
+	MeRedeem
 	MeSwitchAccount
 	MeSignOut
 )
 
 // MeItems are the menu rows, top to bottom.
-var MeItems = []MeItem{MeEditProfile, MeMyMoments, MeSettings, MeHelp, MeAbout, MeSwitchAccount, MeSignOut}
+var MeItems = []MeItem{MeEditProfile, MeMyMoments, MeSettings, MeHelp, MeAbout, MeRedeem, MeSwitchAccount, MeSignOut}
 
 // meGapBefore is the item a blank row precedes: the account actions sit apart.
 const meGapBefore = MeSwitchAccount
@@ -41,6 +42,7 @@ type MeModel struct {
 	Selected     int
 	Focused      bool
 	NameInFlight bool
+	VIP          string
 }
 
 // MePage draws the "me" page.
@@ -60,6 +62,8 @@ func meLabel(it MeItem, lang i18n.Lang) string {
 		return i18n.HelpPageTitle.Get(lang)
 	case MeAbout:
 		return i18n.AboutTitle.Get(lang)
+	case MeRedeem:
+		return i18n.VIPRedeem.Get(lang)
 	case MeSwitchAccount:
 		return i18n.SetSwitchAccount.Get(lang)
 	}
@@ -95,14 +99,17 @@ func (v MePage) Render(s tcell.Screen, r widget.Rect, m MeModel, lang i18n.Lang)
 		sub += " · " + facts
 	}
 	centre(7, sub, v.T.Faint())
+	centre(8, m.VIP, v.T.Muted())
 
-	width := minInt(r.W-4, 40)
+	width := max(0, minInt(r.W-4, 40))
 	x0 := (r.W - width) / 2
 	c.Text(x0, 9, strings.Repeat("─", width), v.T.BorderSoftStyle())
 	mp := MomentsPage{T: v.T}
 	y := 10
-	for i, it := range MeItems {
-		if it == meGapBefore {
+	start := max(0, m.Selected-max(1, r.H-y)+1)
+	for i := start; i < len(MeItems); i++ {
+		it := MeItems[i]
+		if it == meGapBefore && i > start && r.H-y > len(MeItems)-i {
 			y++
 		}
 		st := v.T.Body()

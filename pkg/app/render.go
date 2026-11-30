@@ -254,6 +254,8 @@ func (a *App) renderPage(main widget.Rect, nameInFlight bool) {
 		views.FriendsPage{T: a.tokens}.Render(a.scr, main, a.friendsModel(focused, nameInFlight), a.lang)
 	case client.PageMe:
 		views.MePage{T: a.tokens}.Render(a.scr, main, a.meModel(focused, nameInFlight), a.lang)
+	case client.PageVIPCenter:
+		views.VIPCenter{T: a.tokens}.Render(a.scr, main, a.vipCenterModel(focused, nameInFlight), a.lang)
 	case client.PageMoments:
 		views.MomentsPage{T: a.tokens}.Render(a.scr, main, a.momentsModel(focused, nameInFlight), a.lang)
 	case client.PageProfile:
@@ -291,7 +293,7 @@ func (a *App) renderTranscriptAndComposer(main widget.Rect, nameInFlight bool) {
 		HasNew:           a.st.PendingNewMessage,
 		Focus:            a.st.Focus,
 		NameInFlight:     nameInFlight,
-		Layout:           a.cfg.Layout(),
+		Layout:           a.transcriptLayout(),
 	}, a.lang)
 
 	// Clamp the scroll to what actually exists, so repeated PageUp at the top

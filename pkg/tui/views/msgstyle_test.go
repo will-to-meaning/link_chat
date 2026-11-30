@@ -44,8 +44,8 @@ func TestMessagesWithoutBorders(t *testing.T) {
 	if !ok1 || !ok2 || tx >= mx {
 		t.Fatalf("the sides are lost without borders:\n%s", screenString(s))
 	}
-	if fgOf(s, tx, ty) != tk.BubbleOther || fgOf(s, mx, my) != tk.BubbleSelf {
-		t.Error("without borders the text is not in its side's colour")
+	if fgOf(s, tx, ty) != MessageColorValue(tk, "green") || fgOf(s, mx, my) != MessageColorValue(tk, "blue") {
+		t.Error("without borders, other messages should be green and own messages should be blue")
 	}
 }
 
@@ -69,7 +69,7 @@ func TestMessagesWithoutTime(t *testing.T) {
 	}
 }
 
-// Each side's text and border take the chosen colours; "default" is the theme's.
+// Text and border choices override the defaults for each side.
 func TestMessageColours(t *testing.T) {
 	tk := theme.NewTokens(theme.Ink, theme.ColorTrue, true)
 	lay := DefaultLayout
@@ -86,11 +86,18 @@ func TestMessageColours(t *testing.T) {
 		t.Errorf("border colours %v / %v, want blue / rose", borderFg(t, s, "THEIRS"), borderFg(t, s, "MINE"))
 	}
 
-	// Defaults: body text, the theme's side colours.
-	d := renderStyled(t, tk, DefaultLayout)
-	tx, ty, _ = findText(d, "THEIRS")
-	if fgOf(d, tx, ty) != tk.Text || borderFg(t, d, "MINE") != tk.BubbleSelf {
-		t.Error("the default colours are not the theme's")
+	for _, noBorder := range []bool{false, true} {
+		defaults := DefaultLayout
+		defaults.NoBorder = noBorder
+		d := renderStyled(t, tk, defaults)
+		tx, ty, _ = findText(d, "THEIRS")
+		mx, my, _ = findText(d, "MINE")
+		if fgOf(d, tx, ty) != want("green") || fgOf(d, mx, my) != want("blue") {
+			t.Errorf("wrong text defaults with noBorder=%t", noBorder)
+		}
+		if !noBorder && borderFg(t, d, "MINE") != tk.BubbleSelf {
+			t.Error("the default border no longer uses the theme")
+		}
 	}
 }
 

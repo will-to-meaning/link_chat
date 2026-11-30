@@ -143,8 +143,10 @@ func settingKey(id views.SettingID) string {
 // settings comes through here: the settings page, a download after sign-in, an
 // update pushed from another connection.
 func (a *App) applyAccountSettings(s protocol.Settings) {
-	a.cfg.setAccountSettings(s)
-	a.cfg.cacheAccountSettings(a.st.Username)
+	a.cfg.setAccountSettings(s.EffectiveSettings(a.vipActive()))
+	if !a.previewing {
+		a.cfg.cacheAccountSettings(a.st.Username)
+	}
 
 	if a.st.ThemeName != a.cfg.Theme {
 		a.st.ThemeName = a.cfg.Theme
@@ -171,8 +173,21 @@ func (a *App) applyAccountSettings(s protocol.Settings) {
 // previewSetting puts a candidate in effect everywhere without saving or
 // uploading it, so the page shows what it would look like.
 func (a *App) previewSetting(key, v string) {
+	if key == "self_text" || key == "other_text" {
+		// The quick wheel renders these previews directly from its selection.
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if key == "theme" {
+		if a.vipLocked(key, v) {
+			a.applyTheme()
+		} else {
+			a.applyThemeName(v)
+		}
+		a.markDirty()
+		return
+	}
 	a.previewing = true
 	defer func() { a.previewing = false }()
 	s := a.cfg.accountSettings()
@@ -185,10 +200,17 @@ func (a *App) previewSetting(key, v string) {
 // loop without a.mu; it takes the lock, because downloads and pushed updates
 // change the same settings from the network goroutine.
 func (a *App) setAccountSetting(key, v string) protocol.Settings {
+	if protocol.SettingRequiresVIP(key, v) {
+		a.saveVIPSetting(key, v)
+		return nil
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := a.cfg.accountSettings()
 	s[key] = v
 	a.applyAccountSettings(s)
+	if protocol.SettingHasVIPChoices(key) {
+		a.vipSettingsRevision++
+	}
 	return protocol.Settings{key: v}
 }

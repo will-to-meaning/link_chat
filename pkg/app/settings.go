@@ -15,9 +15,6 @@ import (
 // chosen value is applied. The page and its keys are in views; this is the part
 // that knows the app (spec tui-settings / 设置项及其取值).
 
-// themeNames are the built-in themes, in the order they are offered.
-var themeNames = []string{"ink", "paper"}
-
 // choiceValues are the stored values of a choice setting, in the order they are
 // offered. The page shows choiceLabels; a commit stores choiceValues[i].
 func (a *App) choiceValues(id views.SettingID) []string {
@@ -25,7 +22,7 @@ func (a *App) choiceValues(id views.SettingID) []string {
 	case views.SetRemember, views.SetMotion:
 		return []string{"on", "off"}
 	case views.SetTheme:
-		return themeNames
+		return protocol.SettingChoices("theme")
 	case views.SetBubbleWidth:
 		out := make([]string, len(BubbleWidths))
 		for i, w := range BubbleWidths {
@@ -44,7 +41,9 @@ func (a *App) choiceValues(id views.SettingID) []string {
 		return []string{"on", "off"}
 	case views.SetWheelKey:
 		return protocol.WheelKeys
-	case views.SetSelfText, views.SetOtherText, views.SetSelfBorder, views.SetOtherBorder:
+	case views.SetSelfText, views.SetOtherText:
+		return protocol.SettingChoices(settingKey(id))
+	case views.SetSelfBorder, views.SetOtherBorder:
 		return views.MessageColors
 	}
 	return nil
@@ -56,6 +55,9 @@ func (a *App) choiceLabels(id views.SettingID) []string {
 	out := make([]string, len(vals))
 	for i, v := range vals {
 		out[i] = a.valueLabel(id, v)
+		if protocol.SettingRequiresVIP(settingKey(id), v) {
+			out[i] += " · " + i18n.VIPOpen.Get(a.lang)
+		}
 	}
 	return out
 }
@@ -71,6 +73,9 @@ func (a *App) valueLabel(id views.SettingID, v string) string {
 		}
 		return i18n.SetOff.Get(a.lang)
 	case views.SetTheme:
+		if v == "starlight" {
+			return i18n.ThemeStarlight.Get(a.lang)
+		}
 		if v == "paper" {
 			return i18n.ThemePaper.Get(a.lang)
 		}
@@ -110,7 +115,7 @@ func (a *App) currentValue(id views.SettingID) string {
 		}
 		return "off"
 	}
-	lay := a.cfg.Layout()
+	lay := a.messageLayout()
 	switch id {
 	case views.SetRemember:
 		return onOff(a.cfg.Remember())
@@ -243,8 +248,7 @@ func (a *App) handleSettingsPageKey(ev *tcell.EventKey) {
 		a.closeChoiceFan()
 		vals := a.choiceValues(item.ID)
 		if nav.Choice >= 0 && nav.Choice < len(vals) && vals[nav.Choice] != a.currentValue(item.ID) {
-			a.uploadSettings(a.applySetting(item.ID, vals[nav.Choice]))
-			a.setStatus(i18n.SetSaved.Get(a.lang), false)
+			a.commitSettingChoice(item.ID, vals[nav.Choice])
 		}
 		a.applyPendingSettings(settingKey(item.ID))
 	case views.ActCancel:
@@ -259,6 +263,27 @@ func (a *App) handleSettingsPageKey(ev *tcell.EventKey) {
 		case views.ActionSignOut:
 			a.openLogoutConfirm()
 		}
+	}
+}
+
+func (a *App) commitSettingChoice(id views.SettingID, value string) {
+	key := settingKey(id)
+	requiresVIP := protocol.SettingRequiresVIP(key, value)
+	a.mu.Lock()
+	saving := a.vip.savingSetting
+	locked := a.vipLocked(key, value)
+	a.mu.Unlock()
+	if saving != "" && (saving == key || requiresVIP) {
+		a.setStatus(i18n.VIPSettingSaving.Get(a.lang), false)
+		return
+	}
+	if locked {
+		a.setStatus(i18n.VIPRequired.Get(a.lang), true)
+		return
+	}
+	a.uploadSettings(a.applySetting(id, value))
+	if !requiresVIP {
+		a.setStatus(i18n.SetSaved.Get(a.lang), false)
 	}
 }
 
@@ -282,10 +307,38 @@ func (a *App) applySetting(id views.SettingID, v string) protocol.Settings {
 	return a.setAccountSetting(key, v)
 }
 
-// previewLayout is the chat layout the settings page's preview draws: the saved
-// one, with the candidate under the wheel substituted while choosing.
+// messageLayout resolves cached text colors against the current VIP status.
+func (a *App) messageLayout() views.Layout {
+	lay := a.cfg.Layout()
+	if a.vipLocked("self_text", lay.SelfText) {
+		lay.SelfText = ""
+	}
+	if a.vipLocked("other_text", lay.OtherText) {
+		lay.OtherText = ""
+	}
+	return lay
+}
+
+func (a *App) transcriptLayout() views.Layout {
+	lay := a.messageLayout()
+	sub := a.ui.Wheel.Sub
+	if !sub.Open || sub.Sel == sub.Original || (sub.Setting != views.SetSelfText && sub.Setting != views.SetOtherText) {
+		return lay
+	}
+	key, value := settingKey(sub.Setting), a.choiceValues(sub.Setting)[sub.Sel]
+	if !a.vipLocked(key, value) {
+		if sub.Setting == views.SetSelfText {
+			lay.SelfText = value
+		} else {
+			lay.OtherText = value
+		}
+	}
+	return lay
+}
+
+// previewLayout draws the saved layout with the available candidate substituted while choosing.
 func (a *App) previewLayout() (views.Layout, theme.Tokens, i18n.Lang) {
-	lay, tk, lang := a.cfg.Layout(), a.tokens, a.lang
+	lay, tk, lang := a.messageLayout(), a.tokens, a.lang
 	n := a.ui.SettingsNav
 	item, ok := a.currentItem()
 	if !ok || n.Level != views.LevelChoose {
@@ -296,6 +349,9 @@ func (a *App) previewLayout() (views.Layout, theme.Tokens, i18n.Lang) {
 		return lay, tk, lang
 	}
 	v := vals[n.Choice]
+	if a.vipLocked(settingKey(item.ID), v) {
+		return lay, tk, lang
+	}
 	switch item.ID {
 	case views.SetBubbleWidth:
 		fmt.Sscan(v, &lay.BubblePercent)

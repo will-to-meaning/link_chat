@@ -41,6 +41,7 @@ const (
 	PageMe
 	// PageEditChannel is the creator's form for the active channel.
 	PageEditChannel
+	PageVIPCenter
 )
 
 // PageFor is the page a sidebar row puts on the right. Rows that cannot be
@@ -72,6 +73,8 @@ func PageFor(rows []Row, selected int) Page {
 			return PageMoments
 		case EntryFriends:
 			return PageFriends
+		case EntryVIP:
+			return PageVIPCenter
 		}
 	}
 	return PageWelcome
@@ -93,6 +96,8 @@ func (p Page) EntryOf() (EntryID, bool) {
 		return EntryMoments, true
 	case PageFriends:
 		return EntryFriends, true
+	case PageVIPCenter:
+		return EntryVIP, true
 	}
 	return 0, false
 }

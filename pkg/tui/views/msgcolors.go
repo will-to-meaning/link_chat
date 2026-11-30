@@ -11,11 +11,8 @@ import (
 // Message colours (spec tui-settings / 消息样式).
 //
 // The user picks a message's text colour and border colour per side from a short
-// named list. "default" is what the theme says — body text, and the theme's own
-// border colour for that side — so a config without these settings looks as it
-// always did. The named colours are mid-bright tones that read on both the dark
-// and the light theme. A monochrome terminal has nothing to show them with and
-// keeps the theme's greys.
+// named list. The default text is blue for your messages and green for others.
+// Border defaults and monochrome fallbacks come from the theme.
 
 // MessageColors are the colour choices, in the order they are offered.
 var MessageColors = protocol.SettingColors
@@ -35,6 +32,7 @@ var messageColorHex = map[string]int32{
 	"pink":   0xe88ac8,
 	"rose":   0xe06a8a,
 	"gray":   0x9aa0aa,
+	"white":  0xffffff,
 }
 
 // MessageColorValue is a colour choice's colour on this terminal, or 0 for
@@ -74,6 +72,8 @@ func MessageColorName(name string, lang i18n.Lang) string {
 		return i18n.ColorPink.Get(lang)
 	case "gray":
 		return i18n.ColorGray.Get(lang)
+	case "white":
+		return i18n.ColorWhite.Get(lang)
 	}
 	return i18n.ColorDefault.Get(lang)
 }
@@ -96,4 +96,25 @@ func messageColor(t theme.Tokens, name string, def tcell.Color) tcell.Color {
 		return def
 	}
 	return tcell.NewHexColor(hex)
+}
+
+func messageTextStyle(t theme.Tokens, name string, own bool, fallback tcell.Color) tcell.Style {
+	if name == "" || name == "default" {
+		name = "green"
+		if own {
+			name = "blue"
+		}
+	}
+	style := t.Base().Foreground(messageColor(t, name, fallback))
+	if t.Name == theme.Paper.Name && t.ColorCap != theme.ColorMono {
+		switch name {
+		case "blue":
+			return style.Foreground(tcell.NewHexColor(0x2759a5))
+		case "green":
+			return style.Foreground(tcell.NewHexColor(0x246b3b))
+		case "white":
+			return style.Background(tcell.NewHexColor(0x313742))
+		}
+	}
+	return style
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -184,8 +185,22 @@ func readSettings(q interface {
 }
 
 func (s *sqlStore) MergeUserSettings(userID string, patch map[string]string) (map[string]string, error) {
+	merged, _, err := s.MergeVIPSettings(userID, patch, false)
+	return merged, err
+}
+
+func (s *sqlStore) MergeVIPSettings(userID string, patch map[string]string, requiresVIP bool) (map[string]string, VIPStatus, error) {
 	var merged map[string]string
+	var status VIPStatus
 	err := s.withTx(func(tx *sql.Tx) error {
+		var err error
+		status, err = vipStatus(tx, userID, time.Now().UnixMilli())
+		if err != nil {
+			return err
+		}
+		if requiresVIP && !status.Active {
+			return ErrVIPRequired
+		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO settings_owner (user_id) VALUES (?)`, userID); err != nil {
 			return err
 		}
@@ -195,14 +210,13 @@ func (s *sqlStore) MergeUserSettings(userID string, patch map[string]string) (ma
 				return err
 			}
 		}
-		var err error
 		merged, err = readSettings(tx, userID)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, status, err
 	}
-	return merged, nil
+	return merged, status, nil
 }
 
 // ---------- overview and search ----------
@@ -404,6 +418,12 @@ func (s *sqlStore) ActiveSanction(userID, kind string, now int64) (Sanction, boo
 // AppendAudit adds one entry. The interface offers no way to change or remove
 // one (spec account-moderation / 审计日志).
 func (s *sqlStore) AppendAudit(e AuditEntry) error {
+	return appendAudit(s.db, e)
+}
+
+func appendAudit(q interface {
+	Exec(string, ...any) (sql.Result, error)
+}, e AuditEntry) error {
 	if e.At == 0 {
 		e.At = Now()
 	}
@@ -415,7 +435,7 @@ func (s *sqlStore) AppendAudit(e AuditEntry) error {
 		}
 		detail = string(b)
 	}
-	_, err := s.db.Exec(`INSERT INTO audit (at, actor_id, actor_name, action, target, detail) VALUES (?, ?, ?, ?, ?, ?)`,
+	_, err := q.Exec(`INSERT INTO audit (at, actor_id, actor_name, action, target, detail) VALUES (?, ?, ?, ?, ?, ?)`,
 		e.At, e.ActorID, e.ActorName, e.Action, e.Target, detail)
 	return mapErr(err)
 }

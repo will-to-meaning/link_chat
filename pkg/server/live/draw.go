@@ -14,6 +14,7 @@ import (
 
 	"link-chat/pkg/i18n"
 	"link-chat/pkg/server"
+	"link-chat/pkg/tui/anim"
 )
 
 var categoryColor = map[server.ActivityCategory]tcell.Color{
@@ -32,6 +33,8 @@ var (
 type point struct{ x, y int }
 
 const activityTimeFormat = "15:04:05.000"
+
+var vipUserSweep = anim.Shimmer{Sigma: 1.5, Travel: 1200 * time.Millisecond, Pause: 1500 * time.Millisecond}
 
 func put(screen tcell.Screen, x, y, limit int, style tcell.Style, text string) int {
 	if x >= limit {
@@ -75,7 +78,23 @@ func (d *dashboard) paint(screen tcell.Screen, now time.Time) {
 	if w < 2 || h < 1 {
 		return
 	}
-	topRight := d.drawDashboardTools(screen, w, now)
+	title := tr(d.lang, "实况", "Live")
+	online, vipOnline, vipTotal := 0, 0, 0
+	for _, u := range d.users {
+		if u.Online {
+			online++
+		}
+		if d.vipExpiries[u.ID] > now.UnixMilli() {
+			vipTotal++
+			if u.Online {
+				vipOnline++
+			}
+		}
+	}
+	vip := fmt.Sprintf(tr(d.lang, "VIP 在线 %d/%d", "VIP Online %d/%d"), vipOnline, vipTotal)
+	stats := fmt.Sprintf(tr(d.lang, " v%s  │  在线 %d/%d  │  %s", " v%s  │  Online %d/%d  │  %s"),
+		d.stats.Version, online, len(d.users), vip)
+	topRight := d.drawDashboardTools(screen, w, now, 3+uniseg.StringWidth(title+stats))
 	if d.page != noDetails {
 		d.drawDetails(screen, now, topRight, w, h)
 		return
@@ -84,16 +103,24 @@ func (d *dashboard) paint(screen tcell.Screen, now time.Time) {
 		d.drawSystemPanel(screen, 0, w, 0, h, topRight, true)
 		return
 	}
-	online := 0
-	for _, u := range d.users {
-		if u.Online {
-			online++
+	x := put(screen, 1, 0, topRight, accent.Bold(true), title)
+	uptime := fmt.Sprintf(tr(d.lang, "  │  运行 %s", "  │  Uptime %s"), since(now, d.stats.StartedAt, d.lang))
+	if uniseg.StringWidth(stats+uptime) <= topRight-x {
+		stats += uptime
+	} else if uniseg.StringWidth(stats) > topRight-x {
+		stats = fmt.Sprintf(" v%s  │  %s", d.stats.Version, vip)
+		if uniseg.StringWidth(stats) > topRight-x {
+			stats = "  " + vip
+		}
+		if uniseg.StringWidth(stats) > topRight-x {
+			stats = fmt.Sprintf("  VIP %d/%d", vipOnline, vipTotal)
 		}
 	}
-	stats := fmt.Sprintf(tr(d.lang, " v%s  │  在线 %d/%d  │  运行 %s", " v%s  │  Online %d/%d  │  Uptime %s"),
-		d.stats.Version, online, len(d.users), since(now, d.stats.StartedAt, d.lang))
-	x := put(screen, 1, 0, topRight, accent.Bold(true), tr(d.lang, "实况", "Live"))
-	put(screen, x, 0, topRight, bright, stats)
+	if uniseg.StringWidth(stats) <= topRight-x {
+		screen.PutStrStyled(x, 0, stats, bright)
+	} else {
+		put(screen, x, 0, topRight, bright, stats)
+	}
 	if h < 6 {
 		return
 	}
@@ -122,7 +149,7 @@ func (d *dashboard) paint(screen tcell.Screen, now time.Time) {
 }
 
 // The clock has a fixed place even when the status text needs to be clipped.
-func (d *dashboard) drawDashboardTools(screen tcell.Screen, width int, now time.Time) int {
+func (d *dashboard) drawDashboardTools(screen tcell.Screen, width int, now time.Time, minTitle int) int {
 	clock := now.Format("15:04:05")
 	if width < len(clock) {
 		return width
@@ -133,7 +160,6 @@ func (d *dashboard) drawDashboardTools(screen tcell.Screen, width int, now time.
 
 	menu := tr(d.lang, "F1 菜单", "F1 Menu")
 	hint := menu + tr(d.lang, "  Esc 退出", "  Esc Quit")
-	minTitle := 25
 	if d.page != noDetails {
 		hint = menu + tr(d.lang, "  Esc 返回", "  Esc Back")
 		minTitle = 15
@@ -197,10 +223,56 @@ func (d *dashboard) drawUsers(screen tcell.Screen, width, end int, now time.Time
 	}
 	for _, p := range placed {
 		u := d.users[p.id]
-		put(screen, p.at.x, p.at.y, width, userStyle(u, now), u.Name)
+		style := userStyle(u, now)
+		if !d.still && d.vipExpiries[u.ID] > now.UnixMilli() {
+			drawVIPName(screen, p.at, width, u, style, now)
+		} else {
+			put(screen, p.at.x, p.at.y, width, style, u.Name)
+		}
 		rows[p.id] = point{p.at.x, p.at.y + 1}
 	}
 	return rows, more
+}
+
+func drawVIPName(screen tcell.Screen, at point, limit int, user server.LiveUser, style tcell.Style, now time.Time) {
+	name := runewidth.Truncate(singleLine(user.Name), limit-at.x, "…")
+	width := uniseg.StringWidth(name)
+	age := time.Duration(now.UnixMilli()%vipUserSweep.Cycle().Milliseconds())*time.Millisecond +
+		time.Duration(at.x*19+at.y*61)*time.Millisecond
+	paletteBase, _, _ := style.Decompose()
+	base := tcell.NewRGBColor(paletteBase.RGB())
+	highlight := tcell.NewHexColor(0xe0e0e0)
+	limited := tcell.ColorSilver
+	colors := screen.Colors()
+	if user.Online {
+		// Login greens are already pale. Give the moving highlight its own
+		// brightness range, and use distinct palette slots on Windows Console.
+		r, g, b := base.RGB()
+		base = tcell.NewRGBColor(r*3/5, max(128, g*2/3+22), b*3/5)
+		highlight = tcell.NewHexColor(0xc0ffd0)
+		limited = tcell.ColorLime
+		if colors <= 16 {
+			style = style.Foreground(tcell.ColorGreen)
+		}
+	}
+	glyphs := uniseg.NewGraphemes(name)
+	for cell := 0; glyphs.Next(); cell += glyphs.Width() {
+		b := vipUserSweep.Brightness(cell, width, age)
+		glyphStyle := style
+		switch {
+		case colors <= 8:
+			glyphStyle = style.Bold(b >= 0.6)
+		case colors <= 16:
+			if b >= 0.6 {
+				glyphStyle = style.Foreground(limited).Bold(true)
+			}
+		case colors < 1<<24:
+			glyphStyle = style.Foreground(anim.ShimmerColor(base, highlight, b, anim.Depth256))
+		default:
+			glyphStyle = style.Foreground(anim.ShimmerColor(base, highlight, b, anim.DepthTrue))
+		}
+		screen.PutStrStyled(at.x+cell, at.y, glyphs.Str(), glyphStyle)
+	}
 }
 
 func userStyle(user server.LiveUser, now time.Time) tcell.Style {

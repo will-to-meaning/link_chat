@@ -42,6 +42,7 @@ const (
 	EntryFriends EntryID = iota
 	EntryMoments
 	EntryMe
+	EntryVIP
 	entryCount
 )
 
@@ -65,7 +66,7 @@ func (r Row) Selectable() bool {
 }
 
 // Entries are the foot entries, top to bottom.
-var Entries = []EntryID{EntryFriends, EntryMoments, EntryMe}
+var Entries = []EntryID{EntryFriends, EntryMoments, EntryMe, EntryVIP}
 
 // SidebarRows builds the sidebar: direct messages, joined and joinable channels,
 // then the foot.

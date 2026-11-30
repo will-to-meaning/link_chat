@@ -20,8 +20,9 @@ func (*shutdownTestSource) SubscribeActivity(context.Context) <-chan server.Acti
 func (*shutdownTestSource) LiveSnapshot() (server.LiveSnapshot, error) {
 	return server.LiveSnapshot{}, nil
 }
-func (*shutdownTestSource) ShutdownPhase() server.ShutdownPhase       { return server.ShutdownDraining }
-func (*shutdownTestSource) DashboardConnections() []server.OnlineConn { return nil }
+func (*shutdownTestSource) ShutdownPhase() server.ShutdownPhase             { return server.ShutdownDraining }
+func (*shutdownTestSource) DashboardConnections() []server.OnlineConn       { return nil }
+func (*shutdownTestSource) DashboardVIPExpiries() (map[string]int64, error) { return nil, nil }
 func (*shutdownTestSource) DashboardChannelCounts([]string) (map[string]server.LiveChannel, error) {
 	return nil, nil
 }

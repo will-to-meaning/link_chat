@@ -52,6 +52,7 @@ const SECTIONS = [
   { id: "search", label: "搜索", group: "content", perm: "chat.view", render: renderSearch },
   { id: "moments", label: "动态", group: "content", perm: "chat.view", render: renderMoments },
   { id: "accounts", label: "账号", group: "manage", perm: "accounts.manage", render: renderAccounts },
+  { id: "benefit-codes", label: "体验福利码", group: "manage", perm: "accounts.manage", render: renderBenefitCodes },
   { id: "audit", label: "审计", group: "manage", perm: "accounts.manage", render: renderAudit },
 ];
 
@@ -140,6 +141,9 @@ function fmtTime(ms) {
   const d = new Date(ms);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+function fmtTimeSeconds(ms) {
+  return ms ? `${fmtTime(ms)}:${pad(new Date(ms).getSeconds())}` : "";
+}
 function fmtShort(ms) {
   if (!ms) return "";
   const d = new Date(ms), now = new Date();
@@ -224,12 +228,9 @@ function showLogin(msg = "") {
   state.pages.clear();
   state.route = null;
   state.me = null;
-  closeDrawer(false);
   closeGroupMenu();
   $("#view").replaceChildren();
-  $("#nav").replaceChildren();
   $("#rail-nav").replaceChildren();
-  $("#me").textContent = "";
   $("#shell").hidden = true;
   $("#login").hidden = false;
   $("#login-error").textContent = msg;
@@ -275,8 +276,6 @@ function enterShell() {
   route();
 }
 
-const drawer = $("#drawer");
-let drawerTrigger;
 let groupMenu;
 
 function closeGroupMenu(restoreFocus = false) {
@@ -303,7 +302,6 @@ function openGroupMenu(key, panel, pinned = false) {
     if (pinned) groupMenu.pinned = true;
     return;
   }
-  closeDrawer(false);
   closeGroupMenu();
   groupMenu = { key, panel, pinned };
   key.setAttribute("aria-expanded", "true");
@@ -311,8 +309,8 @@ function openGroupMenu(key, panel, pinned = false) {
   positionGroupMenu();
 }
 
-function bindGroupMenu(key, panel) {
-  const focusOption = () => ($("[aria-current]", panel) || $("a", panel)).focus({ preventScroll: true });
+function bindGroupMenu(key, panel, hover = true) {
+  const focusOption = () => ($("[aria-current]", panel) || $("a, button:not(:disabled)", panel))?.focus({ preventScroll: true });
   function leave(event) {
     if (event.pointerType !== "mouse" || groupMenu?.key !== key || groupMenu.pinned) return;
     clearTimeout(groupMenu.timer);
@@ -321,7 +319,7 @@ function bindGroupMenu(key, panel) {
     }, 160);
   }
   key.addEventListener("pointerenter", (event) => {
-    if (event.pointerType === "mouse") openGroupMenu(key, panel);
+    if (hover && event.pointerType === "mouse") openGroupMenu(key, panel);
   });
   key.addEventListener("pointerleave", leave);
   panel.addEventListener("pointerenter", (event) => {
@@ -339,7 +337,7 @@ function bindGroupMenu(key, panel) {
       closeGroupMenu(true);
       return;
     }
-    openGroupMenu(key, panel, event.pointerType !== "mouse" || event.detail === 0);
+    openGroupMenu(key, panel, !hover || event.pointerType !== "mouse" || event.detail === 0);
     if (event.detail === 0) focusOption();
   });
 }
@@ -351,65 +349,12 @@ document.addEventListener("pointerdown", closeGroupOutside, true);
 document.addEventListener("focusin", closeGroupOutside);
 window.addEventListener("resize", positionGroupMenu);
 $("#rail").addEventListener("scroll", positionGroupMenu);
-
-function closeDrawer(restoreFocus = true) {
-  if (drawer.inert) return;
-  if (restoreFocus && drawerTrigger?.isConnected) drawerTrigger.focus();
-  else if (drawer.contains(document.activeElement)) document.activeElement.blur();
-  drawer.inert = true;
-  $("#drawer-scrim").inert = true;
-  $("#view").inert = false;
-  $("#shell").classList.remove("drawer-open");
-  drawerTrigger?.setAttribute("aria-expanded", "false");
-  drawerTrigger = null;
-}
-
-function openDrawer(trigger, group) {
-  closeGroupMenu();
-  if (drawerTrigger === trigger) { closeDrawer(); return; }
-  closeDrawer(false);
-  drawerTrigger = trigger;
-  trigger.setAttribute("aria-expanded", "true");
-  const groups = [...drawer.querySelectorAll("details")];
-  const selected = group === "current" ? state.route?.section?.group : group;
-  if (selected) {
-    for (const item of groups) item.open = item.dataset.group === selected;
-  } else if (!groups.some((item) => item.open)) {
-    if (groups[0]) groups[0].open = true;
-  }
-  drawer.inert = false;
-  $("#drawer-scrim").inert = false;
-  $("#view").inert = true;
-  $("#shell").classList.add("drawer-open");
-  const opened = groups.find((item) => item.open);
-  const current = group === "current" ? $("[aria-current]", drawer) : null;
-  const target = group === "account" ? $("#logout")
-    : current || opened?.querySelector("[aria-current]") || opened?.querySelector("a") || $("#close-menu");
-  target.focus({ preventScroll: true });
-  if (document.activeElement !== target) requestAnimationFrame(() => {
-    if (drawerTrigger === trigger) target.focus({ preventScroll: true });
-  });
-}
-
-$("#menu").addEventListener("click", (e) => openDrawer(e.currentTarget, "current"));
-$("#account").addEventListener("click", (e) => openDrawer(e.currentTarget, "account"));
-$("#close-menu").addEventListener("click", () => closeDrawer());
-$("#drawer-scrim").addEventListener("click", () => closeDrawer());
+bindGroupMenu($("#account"), $("#rail-menu-account"), false);
 document.addEventListener("keydown", (e) => {
   if ($("dialog[open]")) return;
   if (groupMenu && e.key === "Escape") {
     e.preventDefault();
     closeGroupMenu(groupMenu.panel.contains(document.activeElement));
-    return;
-  }
-  if (drawer.inert) return;
-  if (e.key === "Escape") { e.preventDefault(); closeDrawer(); }
-  if (e.key !== "Tab") return;
-  const keys = [...drawer.querySelectorAll("a, button:not(:disabled), summary")].filter((node) => node.getClientRects().length);
-  const edge = e.shiftKey ? keys[0] : keys.at(-1);
-  if (document.activeElement === edge || !drawer.contains(document.activeElement)) {
-    e.preventDefault();
-    (e.shiftKey ? keys.at(-1) : keys[0])?.focus();
   }
 });
 
@@ -421,7 +366,6 @@ function sectionLink(section, inRail = false) {
       if (location.hash === "#" + section.id) {
         e.preventDefault();
         closeGroupMenu();
-        closeDrawer(false);
         focusView(state.route);
       }
     },
@@ -431,13 +375,11 @@ function sectionLink(section, inRail = false) {
 
 function drawNavigation() {
   closeGroupMenu();
-  $("#me").textContent = state.me.username + (state.me.super ? "（超级管理员）" : "");
-  const rail = $("#rail-nav"), nav = $("#nav");
+  const rail = $("#rail-nav");
   rail.replaceChildren();
-  nav.replaceChildren();
   const visible = SECTIONS.filter(sectionVisible);
   const live = visible.find((section) => section.id === "live");
-  if (live) { rail.append(sectionLink(live, true)); nav.append(sectionLink(live)); }
+  if (live) rail.append(sectionLink(live, true));
   for (const [group, label] of GROUPS) {
     const sections = visible.filter((section) => section.group === group);
     if (!sections.length) continue;
@@ -448,8 +390,6 @@ function drawNavigation() {
     }, el("i", { class: "rail-icon " + group, "aria-hidden": "true" }), label);
     rail.append(key, panel);
     bindGroupMenu(key, panel);
-    nav.append(el("details", { class: "nav-group", "data-group": group },
-      el("summary", {}, label), sections.map((section) => sectionLink(section))));
   }
 }
 
@@ -463,7 +403,6 @@ function focusView(current) {
 function route({ notice = "" } = {}) {
   if (!state.me) return;
   closeGroupMenu();
-  closeDrawer(false);
   const allowed = SECTIONS.filter(sectionVisible);
   const [requested, ...parts] = location.hash.slice(1).split("/");
   const alias = !parts.length && (requested === "overview" || requested === "simulation");
@@ -1350,7 +1289,6 @@ function refreshIdentity(queue = false) {
     const simulationChanged = me.simulation !== state.me.simulation;
     state.me = me;
     if (changed) {
-      closeDrawer(false);
       drawNavigation();
       state.pages.clear();
       route({ notice: "管理权限或功能状态已更新。" });
@@ -2076,15 +2014,39 @@ async function renderAccounts(view, _parts, { api, prefs }) {
     if (ok) { report("已更新权限"); directory.refresh(); }
   }
 
+  async function editVIP(u) {
+    const duration = vipDurationField();
+    const path = `accounts/${encodeURIComponent(u.id)}/vip`;
+    const requestID = vipRequestID();
+    const grant = await modal(`${u.username} 的 VIP`, [
+      el("p", { class: "muted" }, u.vip.active ? `有效至 ${fmtTimeSeconds(u.vip.expires_at)}` : "VIP 未生效"),
+      duration.element,
+    ], u.vip.active ? "延长 VIP" : "开通 VIP",
+    () => api("POST", path, { ...duration.value(), request_id: requestID }));
+    if (grant) { report(`VIP 有效至 ${fmtTimeSeconds(grant.after)}`); directory.refresh(); }
+  }
+
+  async function revokeVIP(u) {
+    const requestID = vipRequestID();
+    const grant = await modal(`撤销 ${u.username} 的 VIP`,
+      el("p", {}, "确认后该账号的 VIP 权益立即失效。"), "撤销 VIP",
+      () => api("POST", `accounts/${encodeURIComponent(u.id)}/vip`, { revoke: true, request_id: requestID }), true);
+    if (grant) { report("已撤销 VIP"); directory.refresh(); }
+  }
+
   function draw({ users }) {
     const row = (u) => el("tr", {},
       el("td", {}, u.username, " ", u.super ? el("span", { class: "tag admin" }, "超级管理员") : null),
       el("td", {}, u.admin ? "管理员" : "普通账号"),
       el("td", {}, u.super ? "全部" : u.perms.map((p) => PERM_LABEL[p] || p).join("、") || el("span", { class: "faint" }, "无")),
+      el("td", {}, u.vip.active ? `有效至 ${fmtTimeSeconds(u.vip.expires_at)}`
+        : u.vip.expires_at ? `已到期 · ${fmtTimeSeconds(u.vip.expires_at)}` : "未开通"),
+      el("td", {}, el("button", { class: "link", onclick: () => editVIP(u) }, u.vip.active ? "续期" : "开通"),
+        u.vip.active ? el("button", { class: "link", onclick: () => revokeVIP(u) }, "撤销") : null),
       el("td", {}, u.super || u.id === state.me.id ? el("span", { class: "faint" }, u.id === state.me.id ? "不能改自己" : "")
         : el("button", { class: "link", onclick: () => edit(u) }, "修改权限")));
     box.replaceChildren(users.length ? el("table", {}, el("thead", {},
-      el("tr", {}, el("th", {}, "用户名"), el("th", {}, "角色"), el("th", {}, "权限"), el("th", {}, "操作"))),
+      el("tr", {}, el("th", {}, "用户名"), el("th", {}, "角色"), el("th", {}, "权限"), el("th", {}, "VIP 状态"), el("th", {}, "VIP 操作"), el("th", {}, "权限操作"))),
       el("tbody", {}, users.map(row))) : el("p", { class: "empty" }, "没有匹配的账号"));
   }
   const directory = responsiveList({
@@ -2098,6 +2060,201 @@ async function renderAccounts(view, _parts, { api, prefs }) {
   await directory.reset();
 }
 
+function vipRequestID() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, "0")).join("");
+}
+
+function vipDurationField() {
+  const amount = el("input", { type: "number", min: 1, step: 1, required: true, value: 15, "aria-label": "VIP 时长" });
+  const unit = el("select", { "aria-label": "时长单位" },
+    el("option", { value: "minutes" }, "分钟"),
+    el("option", { value: "hours" }, "小时"),
+    el("option", { value: "days" }, "天"));
+  return {
+    element: el("div", { class: "toolbar" }, el("label", {}, "VIP 时长", amount), el("label", {}, "单位", unit)),
+    value: () => ({ amount: amount.valueAsNumber, unit: unit.value }),
+  };
+}
+
+async function copyGeneratedBenefitCodes(codes, report) {
+  const text = codes.join("\n");
+  const message = `已复制 ${codes.length} 个福利码。`;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      report(message);
+      return;
+    } catch {
+      // Plain HTTP or browser permission settings can disable this API.
+    }
+  }
+
+  const selection = window.getSelection();
+  if (selection) {
+    const source = el("pre", { class: "benefit-copy-source", "aria-hidden": "true" }, text);
+    document.body.append(source);
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(source);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      if (document.execCommand("copy")) {
+        report(message);
+        return;
+      }
+    } catch {
+      // The displayed code remains selectable for manual copying.
+    } finally {
+      selection.removeAllRanges();
+      source.remove();
+    }
+  }
+  report("浏览器未允许自动复制，请手动选中福利码复制。");
+}
+
+function showGeneratedBenefitCodes(output, codes, report) {
+  const batch = codes.length > 1;
+  output.hidden = false;
+  output.replaceChildren(
+    el("h3", {}, `已生成 ${codes.length} 个福利码`),
+    el("p", { class: "muted" }, "明文仅在本次生成后展示，请复制保存。"),
+    el("ul", { class: "benefit-result-list", "aria-label": "新生成的福利码" },
+      codes.map((code, index) => el("li", { class: "benefit-result-row" },
+        el("button", { type: "button", class: "secondary", "aria-label": batch ? `复制第 ${index + 1} 个福利码` : "复制福利码",
+          onclick: () => copyGeneratedBenefitCodes([code], report) }, "复制"),
+        el("code", { class: "mono" }, code)))));
+  if (batch) {
+    output.append(el("div", { class: "benefit-result-actions" },
+      el("button", { type: "button", onclick: () => copyGeneratedBenefitCodes(codes, report) }, "复制所有")));
+  }
+}
+
+async function renderBenefitCodes(view, _parts, { api }) {
+  const output = el("section", { class: "benefit-output card", hidden: true });
+  const feedback = el("p", { class: "operation-status", role: "status", hidden: true });
+  const list = el("div");
+  const clearSelected = el("button", { class: "secondary", disabled: true, onclick: () => clearDetails({ ids: [...selected] }) }, "清理所选");
+  const prev = el("button", { class: "secondary", disabled: true, onclick: () => load("back") }, "上一页");
+  const next = el("button", { class: "secondary", disabled: true, onclick: () => load("next") }, "下一页");
+  view.append(
+    el("div", { class: "page-heading" }, el("h2", {}, "体验福利码"), el("button", { onclick: create }, "生成福利码")),
+    output, feedback,
+    el("div", { class: "toolbar" }, clearSelected,
+      el("button", { class: "secondary", onclick: chooseRange }, "按使用时间清理"),
+      el("button", { class: "secondary", onclick: () => load() }, "刷新")),
+    list, el("div", { class: "toolbar" }, prev, next));
+
+  const selected = new Set();
+  let cursor = 0;
+  let nextCursor = 0;
+  let history = [];
+  let loading = false;
+
+  function report(message) {
+    feedback.hidden = false;
+    feedback.textContent = message;
+  }
+
+  async function create() {
+    const duration = vipDurationField();
+    const count = el("input", { type: "number", min: 1, max: 100, step: 1, required: true, value: 1 });
+    const expires = el("input", { type: "datetime-local" });
+    const result = await modal("生成 VIP 体验福利码", [
+      duration.element, el("label", {}, "数量", count), el("label", {}, "可兑换截止时间（可选）", expires),
+    ], "生成", () => api("POST", "benefit-codes", {
+      ...duration.value(), count: count.valueAsNumber, expires_at: expires.value ? Date.parse(expires.value) : 0,
+    }));
+    if (!result || !view.isConnected) return;
+    showGeneratedBenefitCodes(output, result.codes.map((row) => row.code), report);
+    await load("first");
+  }
+
+  async function chooseRange() {
+    const from = el("input", { type: "datetime-local", required: true, step: 1 });
+    const to = el("input", { type: "datetime-local", required: true, step: 1 });
+    const range = await modal("选择使用时间范围", [
+      el("label", {}, "开始（含）", from), el("label", {}, "结束（不含）", to),
+    ], "查看清理数量", async () => {
+      const filter = { from: Date.parse(from.value), to: Date.parse(to.value) };
+      if (!(filter.to > filter.from)) throw new Error("结束时间须晚于开始时间。");
+      const { count } = await api("POST", "benefit-codes/clear-details", { ...filter, preview: true });
+      return { filter, count };
+    });
+    if (range && view.isConnected) await clearDetails(range.filter, range.count);
+  }
+
+  async function clearDetails(filter, count) {
+    try {
+      if (count === undefined) {
+        ({ count } = await api("POST", "benefit-codes/clear-details", { ...filter, preview: true }));
+      }
+      if (!view.isConnected) return;
+      if (!count) { report("没有可清理的使用明细。"); return; }
+      const result = await modal("清理使用明细",
+        el("p", {}, `预计清理 ${count} 条记录的使用账号和时间。对应福利码仍为已使用。`), "确认清理",
+        () => api("POST", "benefit-codes/clear-details", { ...filter, confirm: true }), true);
+      if (result) { report(`已清理 ${result.count} 条使用明细。`); await load(); }
+    } catch (error) { report(errText(error)); }
+  }
+
+  async function revoke(code) {
+    const result = await modal("撤销福利码",
+      el("p", {}, `撤销编号 ${code.id} 后，该福利码将无法兑换。`), "确认撤销",
+      () => api("POST", `benefit-codes/${encodeURIComponent(code.id)}/revoke`, {}), true);
+    if (result) { report("已撤销福利码。"); await load(); }
+  }
+
+  function draw(codes, serverTime) {
+    selected.clear();
+    clearSelected.disabled = true;
+    if (!codes.length) { list.replaceChildren(el("p", { class: "empty" }, "暂无福利码")); return; }
+    const head = ["选择", "编号", "奖励", "可兑换至", "状态", "使用账号", "使用时间", "操作"];
+    list.replaceChildren(el("table", {},
+      el("thead", {}, el("tr", {}, head.map((label) => el("th", { scope: "col" }, label)))),
+      el("tbody", {}, codes.map((code) => {
+        const expired = code.expires_at && code.expires_at <= serverTime;
+        const status = code.used ? (code.used_at ? "已使用" : "已使用 · 详情已清理")
+          : code.revoked ? "已撤销" : expired ? "已过期" : "可兑换";
+        const checkbox = code.used_at ? el("input", { type: "checkbox", "aria-label": `选择 ${code.id}`, onchange: (e) => {
+          if (e.target.checked) selected.add(code.id);
+          else selected.delete(code.id);
+          clearSelected.disabled = selected.size === 0;
+        } }) : null;
+        const unit = code.seconds % 86400 === 0 ? [86400, "天"] : code.seconds % 3600 === 0 ? [3600, "小时"] : [60, "分钟"];
+        return el("tr", {}, el("td", {}, checkbox), el("td", {}, code.id),
+          el("td", {}, `VIP ${code.seconds / unit[0]} ${unit[1]}`),
+          el("td", {}, code.expires_at ? fmtTimeSeconds(code.expires_at) : "不限"),
+          el("td", {}, status), el("td", {}, code.username || code.used_by || "—"),
+          el("td", {}, code.used_at ? fmtTimeSeconds(code.used_at) : "—"),
+          el("td", {}, code.used || code.revoked || expired ? null : el("button", { class: "link", onclick: () => revoke(code) }, "撤销")));
+      }))));
+  }
+
+  async function load(direction) {
+    if (loading) return;
+    const target = direction === "first" ? 0 : direction === "next" ? nextCursor
+      : direction === "back" ? history[history.length - 1] : cursor;
+    loading = true;
+    prev.disabled = next.disabled = true;
+    try {
+      const data = await api("GET", "benefit-codes?" + new URLSearchParams({ before: target }));
+      if (!view.isConnected) return;
+      if (direction === "first") history = [];
+      if (direction === "next") history.push(cursor);
+      if (direction === "back") history.pop();
+      cursor = target;
+      nextCursor = data.next;
+      draw(data.codes, data.server_time);
+    } catch (error) { report(errText(error)); }
+    finally {
+      loading = false;
+      prev.disabled = !history.length;
+      next.disabled = !nextCursor;
+    }
+  }
+  await load();
+}
+
 // ---------- audit ----------
 
 const ACTION_LABEL = {
@@ -2106,6 +2263,8 @@ const ACTION_LABEL = {
   ban: "封禁", mute: "禁言", revoke: "解除处分",
   reset_password: "重置密码", kick: "强制下线",
   create_account: "新建账号", set_perms: "修改权限",
+  vip_grant: "发放 VIP", vip_revoke: "撤销 VIP",
+  benefit_codes_create: "生成福利码", benefit_code_revoke: "撤销福利码", benefit_details_clear: "清理福利码明细",
   create_admin: "命令行创建超级管理员", promote_admin: "命令行提升为超级管理员",
   delete_moment: "删除动态", delete_comment: "删除评论",
 };
@@ -2121,6 +2280,10 @@ function auditDetail(e) {
     case "ban": case "mute": return `${d.username}，原因：${d.reason}，至 ${d.until === "permanent" ? "永久" : fmtTime(Date.parse(d.until))}`;
     case "revoke": return `${d.username} 的${d.kind === "ban" ? "封禁" : "禁言"}`;
     case "set_perms": return `${d.username}：${d.before || "无"} → ${d.after || "无"}`;
+    case "vip_grant": case "vip_revoke": return `${fmtTimeSeconds(Number(d.before)) || "无"} → ${fmtTimeSeconds(Number(d.after)) || "无"}`;
+    case "benefit_codes_create": return `生成 ${d.count} 个，VIP ${Number(d.seconds) / 60} 分钟 · ${d.ids}`;
+    case "benefit_code_revoke": return e.target;
+    case "benefit_details_clear": return `清理 ${d.count} 条 · ${d.ids || `${fmtTimeSeconds(Number(d.from))} – ${fmtTimeSeconds(Number(d.to))}`}`;
     case "create_account": return `${d.username}${d.perms ? "，权限 " + d.perms : ""}${d.super === "true" ? "，超级管理员" : ""}`;
     case "admin_login": return d.addr || "";
     case "delete_moment": case "delete_comment": return `${d.username}：${d.body}`;

@@ -49,6 +49,10 @@ func (a *App) handleKey(ctx context.Context, ev *tcell.EventKey) {
 		a.handleDialogKey(ctx, ev)
 		return
 	}
+	if a.ui.Page == client.PageVIPCenter && a.ui.VIPCenter.Redeem != nil && ev.Key() != tcell.KeyCtrlC {
+		a.handleRedeemKey(ev)
+		return
+	}
 
 	// The quick wheel, while open, has the whole keyboard
 	// (spec tui-quick-wheel / 转动).
@@ -129,6 +133,8 @@ func (a *App) handleRightKey(ctx context.Context, ev *tcell.EventKey) {
 		}
 	case client.PageMe:
 		a.handleMeKey(ctx, ev)
+	case client.PageVIPCenter:
+		a.handleVIPCenterKey(ev)
 	case client.PageNewDM:
 		a.handleDMPickKey(ctx, ev)
 	case client.PageNewChannel, client.PageEditChannel:
@@ -190,7 +196,7 @@ func (a *App) shouldHandOffLeft() bool {
 			// The settings page has levels of its own; ← walks back through them
 			// and leaves the page only from its leftmost one.
 			return false
-		case client.PageHelp, client.PageAbout, client.PageMe:
+		case client.PageHelp, client.PageAbout, client.PageMe, client.PageVIPCenter:
 			// Help and about go back to "me" themselves; "me" leaves itself.
 			return false
 		case client.PageMoments, client.PageProfile, client.PageFriends, client.PageNewDM:

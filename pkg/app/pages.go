@@ -73,6 +73,9 @@ func (a *App) syncPage() {
 		page = prev
 	}
 	a.ui.Page = page
+	if page != client.PageVIPCenter && prev == client.PageVIPCenter {
+		a.ui.VIPCenter = vipCenterState{}
+	}
 	if page == client.PageMoments && prev != client.PageMoments && prev != client.PageProfile {
 		a.onMomentsShown()
 	}
@@ -234,6 +237,8 @@ func (a *App) pageTitle() string {
 	switch a.page() {
 	case client.PageMe:
 		return i18n.EntryMe.Get(a.lang)
+	case client.PageVIPCenter:
+		return i18n.VIPCenter.Get(a.lang)
 	case client.PageConversation:
 		if cv := a.st.Active(); cv != nil {
 			if cv.Name == "" {

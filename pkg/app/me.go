@@ -26,7 +26,7 @@ func (a *App) meModel(focused, nameInFlight bool) views.MeModel {
 	if u.Username == "" {
 		u.Username, u.ID = a.st.Username, a.st.UserID
 	}
-	return views.MeModel{User: u, Selected: a.ui.Me.Selected, Focused: focused, NameInFlight: nameInFlight}
+	return views.MeModel{User: u, Selected: a.ui.Me.Selected, Focused: focused, NameInFlight: nameInFlight, VIP: a.vipLabel()}
 }
 
 // refreshSelf fetches the signed-in user's profile for the card.
@@ -76,6 +76,8 @@ func (a *App) openMeItem(it views.MeItem) {
 		a.ui.Page = client.PageHelp
 	case views.MeAbout:
 		a.ui.Page = client.PageAbout
+	case views.MeRedeem:
+		a.openRedeem()
 	case views.MeSwitchAccount:
 		a.switchAccount()
 	case views.MeSignOut:

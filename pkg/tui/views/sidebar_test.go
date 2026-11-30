@@ -99,18 +99,18 @@ func dump(s tcell.SimulationScreen) string {
 // The foot is anchored to the bottom of the sidebar: it does not move when the
 // number of conversations changes, from none to a screenful.
 func TestFootStaysAtTheBottomWhateverTheCount(t *testing.T) {
-	var settingsY, aboutY []int
+	var friendsY, vipY []int
 	for _, n := range [][2]int{{0, 0}, {1, 1}, {3, 4}, {10, 20}} {
 		s := renderSidebar(t, toks(), sidebarState(n[0], n[1]), -1, nil)
-		settingsY = append(settingsY, rowOfText(s, "好友"))
-		aboutY = append(aboutY, rowOfText(s, "我"))
-		if aboutY[len(aboutY)-1] != sideH-1 {
-			t.Fatalf("with %v conversations 我 is on row %d, want the last row (%d):\n%s", n, aboutY[len(aboutY)-1], sideH-1, dump(s))
+		friendsY = append(friendsY, rowOfText(s, "好友"))
+		vipY = append(vipY, rowOfText(s, "VIP 中心"))
+		if vipY[len(vipY)-1] != sideH-1 {
+			t.Fatalf("with %v conversations VIP Center is on row %d, want the last row (%d):\n%s", n, vipY[len(vipY)-1], sideH-1, dump(s))
 		}
 	}
-	for i := range settingsY {
-		if settingsY[i] != settingsY[0] || aboutY[i] != aboutY[0] {
-			t.Fatalf("the foot moved: settings rows %v, about rows %v", settingsY, aboutY)
+	for i := range friendsY {
+		if friendsY[i] != friendsY[0] || vipY[i] != vipY[0] {
+			t.Fatalf("the foot moved: friends rows %v, VIP Center rows %v", friendsY, vipY)
 		}
 	}
 }

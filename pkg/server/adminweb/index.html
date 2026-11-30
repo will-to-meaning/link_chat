@@ -23,18 +23,14 @@
 
 <div id="shell" class="shell" hidden>
   <aside id="rail" class="rail" aria-label="快捷导航">
-    <button id="menu" class="rail-key" type="button" aria-expanded="false" aria-controls="drawer"><i class="rail-icon menu" aria-hidden="true"></i>菜单</button>
-    <nav id="rail-nav" class="rail-nav" aria-label="工作区"></nav>
-    <button id="account" class="rail-key rail-account" type="button" aria-expanded="false" aria-controls="drawer"><i class="rail-icon account" aria-hidden="true"></i>账户</button>
+    <div class="rail-controls">
+      <nav id="rail-nav" class="rail-nav" aria-label="工作区"></nav>
+      <button id="account" class="rail-key" type="button" aria-expanded="false" aria-controls="rail-menu-account"><i class="rail-icon account" aria-hidden="true"></i>账户</button>
+      <div id="rail-menu-account" class="rail-flyout" popover="manual" role="group" aria-label="账户操作">
+        <button id="logout" type="button" class="nav-link">退出登录</button>
+      </div>
+    </div>
   </aside>
-  <div id="drawer-scrim" class="drawer-scrim" aria-hidden="true" inert></div>
-  <section id="drawer" class="drawer" aria-label="后台菜单" inert>
-    <header class="drawer-head"><span class="brand">link_chat</span><button id="close-menu" class="secondary" type="button" aria-label="收起菜单">×</button></header>
-    <nav id="nav" class="nav" aria-label="后台功能"></nav>
-    <footer id="account-panel" class="drawer-account">
-      <span id="me"></span><button id="logout" type="button" class="secondary">退出后台</button>
-    </footer>
-  </section>
   <header class="top">
     <span id="area" class="area"></span>
     <span id="live" class="connection" role="status" data-state="connecting">正在连接</span>

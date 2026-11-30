@@ -10,6 +10,7 @@ import (
 	"github.com/mattn/go-runewidth"
 	"github.com/rivo/uniseg"
 
+	"link-chat/pkg/i18n"
 	"link-chat/pkg/server"
 )
 
@@ -76,6 +77,96 @@ func TestDashboardTopClockHasSecondPrecision(t *testing.T) {
 			top := strings.Split(screenText(screen), "\n")[1]
 			if want := timestamp.Format("15:04:05"); !strings.HasSuffix(strings.TrimSpace(top), want) {
 				t.Fatalf("expanded=%t top row = %q, want clock %q", expanded, top, want)
+			}
+		}
+	}
+}
+
+func TestDashboardVIPCountAndShimmer(t *testing.T) {
+	now := time.UnixMilli(2700 * 1000000)
+	d := dashboard{
+		lang:  i18n.EN,
+		stats: server.LiveStats{Version: "7.0.0", StartedAt: now.UnixMilli()},
+		users: map[string]server.LiveUser{
+			"online":  {ActivityUser: server.ActivityUser{ID: "online", Name: "OnlineVIP"}, Online: true},
+			"offline": {ActivityUser: server.ActivityUser{ID: "offline", Name: "OfflineVIP"}},
+			"expired": {ActivityUser: server.ActivityUser{ID: "expired", Name: "Expired"}, Online: true},
+		},
+		vipExpiries: map[string]int64{"online": now.Add(time.Hour).UnixMilli(),
+			"offline": now.Add(time.Minute).UnixMilli(), "expired": now.UnixMilli()},
+	}
+	for _, width := range []int{44, 100} {
+		screen := simulationScreen(t, width, 16)
+		d.draw(screen, now)
+		top := strings.Split(screenText(screen), "\n")[1]
+		if !strings.Contains(top, "VIP Online 1/2") || !strings.HasSuffix(strings.TrimSpace(top), now.Format("15:04:05")) {
+			t.Fatalf("width %d: missing VIP count or clock in %q", width, top)
+		}
+	}
+	screen := simulationScreen(t, 100, 16)
+	rows, _ := d.drawUsers(screen, 100, 12, now)
+	for _, id := range []string{"online", "offline", "expired"} {
+		p := rows[id]
+		// Put the band over the second cell after applying the same spacing offset as the row.
+		age := 400*time.Millisecond - time.Duration(p.x*19+(p.y-1)*61)*time.Millisecond
+		d.drawUsers(screen, 100, 12, now.Add(age))
+		_, _, style, _ := screen.GetContent(p.x+1, p.y-1)
+		fg, _, _ := style.Decompose()
+		r, g, b := fg.RGB()
+		switch id {
+		case "online":
+			if g <= r || g <= b || fg == tcell.ColorGreen {
+				t.Fatalf("online shimmer should brighten green: %v", fg)
+			}
+		case "offline":
+			if r != g || g != b || fg == tcell.ColorGray {
+				t.Fatalf("offline shimmer should brighten gray: %v", fg)
+			}
+		case "expired":
+			if fg != tcell.ColorGreen {
+				t.Fatalf("expired VIP should use the standard online style: %v", fg)
+			}
+		}
+	}
+}
+
+type fixedColorScreen struct {
+	tcell.Screen
+	colors int
+}
+
+func (s fixedColorScreen) Colors() int { return s.colors }
+
+func TestOnlineVIPShimmerHasContrastAtEachLoginAge(t *testing.T) {
+	start := time.UnixMilli(2700 * 1000000)
+	at := point{1, 1}
+	screen := simulationScreen(t, 30, 8)
+	const phaseOffset = (19 + 61) * time.Millisecond
+	for _, colors := range []int{16, 256, 1 << 24} {
+		for _, onlineFor := range []time.Duration{3 * time.Second, 2 * time.Minute, 15 * time.Minute, time.Hour} {
+			device := fixedColorScreen{Screen: screen, colors: colors}
+			user := server.LiveUser{
+				ActivityUser: server.ActivityUser{Name: "greenvip"},
+				Online:       true, OnlineSince: start.Add(-onlineFor).UnixMilli(),
+			}
+			capture := func(phase time.Duration) tcell.Color {
+				now := start.Add(phase - phaseOffset)
+				drawVIPName(device, at, 30, user, userStyle(user, now), now)
+				_, _, style, _ := screen.GetContent(at.x+3, at.y)
+				fg, _, _ := style.Decompose()
+				return fg
+			}
+			rest, peak := capture(1700*time.Millisecond), capture(530*time.Millisecond)
+			if colors == 16 {
+				if rest != tcell.ColorGreen || peak != tcell.ColorLime {
+					t.Fatalf("16 colors, online for %v: rest %v, peak %v", onlineFor, rest, peak)
+				}
+				continue
+			}
+			r, g, b := peak.RGB()
+			_, quietGreen, _ := rest.RGB()
+			if g <= r || g <= b || g-quietGreen < 50 {
+				t.Fatalf("%d colors, online for %v: green contrast too low, rest %v, peak %v", colors, onlineFor, rest, peak)
 			}
 		}
 	}

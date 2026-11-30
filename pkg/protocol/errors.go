@@ -14,6 +14,11 @@ const (
 	CodeRateLimited          = "rate_limited"
 	CodeUnauthorized         = "unauthorized"
 	CodeForbidden            = "forbidden"
+	CodeVIPRequired          = "vip_required"
+	CodeBenefitCodeInvalid   = "benefit_code_invalid"
+	CodeBenefitCodeExpired   = "benefit_code_expired"
+	CodeBenefitCodeRevoked   = "benefit_code_revoked"
+	CodeBenefitCodeUsed      = "benefit_code_used"
 	CodeInvalidArgument      = "invalid_argument"
 	CodeInvalidUsername      = "invalid_username"
 	CodeInvalidChannelName   = "invalid_channel_name"
@@ -80,6 +85,11 @@ var errorsToClient = map[string]string{
 	CodeRateLimited:          "too many requests, slow down",
 	CodeUnauthorized:         "authentication required",
 	CodeForbidden:            "not permitted",
+	CodeVIPRequired:          "VIP membership required",
+	CodeBenefitCodeInvalid:   "invalid benefit code",
+	CodeBenefitCodeExpired:   "benefit code expired",
+	CodeBenefitCodeRevoked:   "benefit code revoked",
+	CodeBenefitCodeUsed:      "benefit code already used",
 	CodeInvalidArgument:      "invalid argument",
 	CodeInvalidUsername:      "username is not allowed",
 	CodeInvalidChannelName:   "channel name is not allowed",

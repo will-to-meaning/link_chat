@@ -1,7 +1,9 @@
 package server
 
 import (
+	"errors"
 	"link-chat/pkg/protocol"
+	"link-chat/pkg/storage"
 )
 
 // Account settings (spec user-settings-sync). The store keeps a plain map; the
@@ -28,7 +30,12 @@ func (s *Server) opSettingsGet(c *Conn, id string) {
 	res := protocol.SettingsGetRes{Settings: protocol.Settings{}, Exists: exists}
 	if exists {
 		// Drop anything a newer version stored that this one does not know.
-		res.Settings = protocol.Settings(got).Normalize()
+		status, err := s.st.VIP(uid)
+		if err != nil {
+			s.failStorage(c, id, err)
+			return
+		}
+		res.Settings = protocol.Settings(got).EffectiveSettings(status.Active)
 	}
 	s.log.Info("settings sent", "user", s.userName(uid), "addr", c.remoteAddr, "saved", exists)
 	s.reply(c, id, res)
@@ -49,7 +56,15 @@ func (s *Server) opSettingsPut(c *Conn, id string, p protocol.ReqPayload) {
 		s.fail(c, id, protocol.NewErrorCode(protocol.CodeInvalidArgument))
 		return
 	}
-	merged, err := s.st.MergeUserSettings(uid, req.Settings)
+	requiresVIP := false
+	for key, value := range req.Settings {
+		requiresVIP = requiresVIP || protocol.SettingRequiresVIP(key, value)
+	}
+	merged, status, err := s.st.MergeVIPSettings(uid, req.Settings, requiresVIP)
+	if errors.Is(err, storage.ErrVIPRequired) {
+		s.fail(c, id, protocol.NewErrorCode(protocol.CodeVIPRequired))
+		return
+	}
 	if err != nil {
 		s.failStorage(c, id, err)
 		return
@@ -61,7 +76,7 @@ func (s *Server) opSettingsPut(c *Conn, id string, p protocol.ReqPayload) {
 			s.hub.broadcastEvery(f)
 		}
 	}
-	full := protocol.SettingsRes{Settings: protocol.Settings(merged).Normalize()}
+	full := protocol.SettingsRes{Settings: protocol.Settings(merged).EffectiveSettings(status.Active)}
 	s.reply(c, id, full)
 	s.log.Info("settings saved", "user", s.userName(uid), "addr", c.remoteAddr, "keys", len(req.Settings))
 

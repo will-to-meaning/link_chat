@@ -119,11 +119,15 @@ type client struct {
 }
 
 func dial(t *testing.T, hs *httptest.Server) *client {
+	return dialWithHeaders(t, hs, nil)
+}
+
+func dialWithHeaders(t *testing.T, hs *httptest.Server, headers http.Header) *client {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	url := "ws" + strings.TrimPrefix(hs.URL, "http") + "/ws"
-	ws, _, err := websocket.Dial(ctx, url, nil)
+	ws, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: headers})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}

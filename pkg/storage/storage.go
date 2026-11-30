@@ -252,6 +252,16 @@ type Message struct {
 // Every method must be safe for concurrent use; the SQLite implementation gets
 // that from transactions and the database's single-writer lock.
 type Storage interface {
+	VIP(userID string) (VIPStatus, error)
+	ActiveVIPExpiries() (map[string]int64, error)
+	ChangeVIP(userID, sourceID string, seconds int64, revoke bool, audit AuditEntry) (VIPGrant, error)
+	CreateBenefitCodes(seconds, expiresAt int64, count int, audit AuditEntry) ([]NewBenefitCode, error)
+	BenefitCodes(before int64, limit int) ([]BenefitCode, error)
+	RevokeBenefitCode(id string, audit AuditEntry) error
+	ClearBenefitDetails(ids []string, from, to int64, audit AuditEntry) (int64, error)
+	CountBenefitDetails(ids []string, from, to int64) (int64, error)
+	RedeemBenefitCode(userID, code string) (BenefitRedemption, error)
+	MergeVIPSettings(userID string, patch map[string]string, requiresVIP bool) (map[string]string, VIPStatus, error)
 	Ping(ctx context.Context) error
 	// Users
 	CreateUser(u User) error

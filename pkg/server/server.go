@@ -38,6 +38,9 @@ type Server struct {
 	friendLimit   *rateLimiter
 	postLimit     *rateLimiter
 	interactLimit *rateLimiter
+	redeemAccount *rateLimiter
+	redeemSource  *rateLimiter
+	vipUpdates    sync.Mutex
 
 	httpSrv *http.Server
 
@@ -86,6 +89,8 @@ func New(cfg Config, st storage.Storage, log *slog.Logger) *Server {
 	s.friendLimit = newRateLimiter(cfg.FriendRequestsPerHour, time.Hour, time.Second, time.Hour)
 	s.postLimit = newRateLimiter(cfg.MomentsPerHour, time.Hour, time.Second, time.Hour)
 	s.interactLimit = newRateLimiter(cfg.InteractionsPerMinute, time.Minute, time.Second, time.Minute)
+	s.redeemAccount = newRateLimiter(8, time.Minute, time.Second, time.Minute)
+	s.redeemSource = newRateLimiter(30, time.Minute, time.Second, time.Minute)
 	s.simulation.enabled.Store(cfg.SimulationEnabled)
 	return s
 }
@@ -483,6 +488,7 @@ func (s *Server) handleHello(ctx context.Context, c *Conn, f protocol.Frame) {
 		Version:       protocol.Version,
 		Server:        version.ClientTag("link-chat"),
 		ChannelUpdate: true,
+		VIPMembership: true,
 	})
 	c.enqueueMust(ack, err)
 }
@@ -616,6 +622,10 @@ func (s *Server) dispatch(ctx context.Context, c *Conn, id string, p protocol.Re
 		s.opSettingsGet(c, id)
 	case protocol.OpSettingsPut:
 		s.opSettingsPut(c, id, p)
+	case protocol.OpVIPGet:
+		s.opVIPGet(c, id)
+	case protocol.OpVIPRedeem:
+		s.opVIPRedeem(c, id, p)
 
 	case protocol.OpFriendRequest:
 		s.opFriendRequest(c, id, p)

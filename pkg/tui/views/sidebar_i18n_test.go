@@ -30,6 +30,7 @@ func TestSidebarTextFitsInBothLanguages(t *testing.T) {
 		{"friends entry", func(l i18n.Lang) string { return i18n.EntryFriends.Get(l) }},
 		{"discover entry", func(l i18n.Lang) string { return i18n.EntryMoments.Get(l) }},
 		{"me entry", func(l i18n.Lang) string { return i18n.EntryMe.Get(l) }},
+		{"VIP Center entry", func(l i18n.Lang) string { return i18n.VIPCenter.Get(l) }},
 	}
 	for _, lang := range []i18n.Lang{i18n.ZH, i18n.EN} {
 		for _, it := range items {
@@ -60,7 +61,7 @@ func TestSidebarRendersWholeLabelsInBothLanguages(t *testing.T) {
 		for _, want := range []string{
 			i18n.SectionDMTitle.Get(lang), i18n.SectionChannelTitle.Get(lang),
 			i18n.SectionDMNew.Get(lang), i18n.SectionChannelNew.Get(lang),
-			i18n.EntryFriends.Get(lang), i18n.EntryMoments.Get(lang), i18n.EntryMe.Get(lang),
+			i18n.EntryFriends.Get(lang), i18n.EntryMoments.Get(lang), i18n.EntryMe.Get(lang), i18n.VIPCenter.Get(lang),
 		} {
 			if !strings.Contains(all.String(), want) {
 				t.Errorf("%s: %q is cut off or missing at width %d:\n%s", lang, want, w, all.String())

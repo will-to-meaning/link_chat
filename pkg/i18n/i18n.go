@@ -324,6 +324,7 @@ var (
 	ColorSky          = T{"天蓝", "Sky"}
 	ColorPink         = T{"粉", "Pink"}
 	ColorGray         = T{"灰", "Gray"}
+	ColorWhite        = T{"白", "White"}
 	SetShow           = T{"显示", "Shown"}
 	SetHide           = T{"隐藏", "Hidden"}
 	DensityComfort    = T{"舒适", "Comfortable"}

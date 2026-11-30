@@ -129,10 +129,23 @@ var Paper = Palette{
 	InputFocus: tcell.NewHexColor(0xd2dfe1),
 }
 
+var Starlight = Palette{
+	Name: "starlight",
+	Bg:   tcell.NewHexColor(0x0e1024), Surface: tcell.NewHexColor(0x181b35), SurfaceAlt: tcell.NewHexColor(0x242746),
+	Text: tcell.NewHexColor(0xeff0ff), TextMuted: tcell.NewHexColor(0xb1b6d8), TextFaint: tcell.NewHexColor(0x858caf),
+	Accent: tcell.NewHexColor(0xc4b1ff), AccentSoft: tcell.NewHexColor(0x65568d),
+	Success: tcell.NewHexColor(0x85d8b5), Warning: tcell.NewHexColor(0xf2c986), Danger: tcell.NewHexColor(0xff93aa),
+	Border: tcell.NewHexColor(0x464b73), BorderSoft: tcell.NewHexColor(0x2c3155),
+	SelectedBg: tcell.NewHexColor(0x373160), SelectedFg: tcell.NewHexColor(0xf5efff),
+	BubbleSelf: tcell.NewHexColor(0xc4b1ff), BubbleOther: tcell.NewHexColor(0x8ad4f5),
+	Input: tcell.NewHexColor(0x13152e), InputFocus: tcell.NewHexColor(0x2b2d50),
+}
+
 // Registry maps a config name to its palette.
 var Registry = map[string]Palette{
-	"ink":   Ink,
-	"paper": Paper,
+	"ink":       Ink,
+	"paper":     Paper,
+	"starlight": Starlight,
 }
 
 // DefaultName is used when the configured theme is missing or unknown.

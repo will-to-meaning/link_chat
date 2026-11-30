@@ -230,11 +230,11 @@ func TestNarrowAreaDropsTheBorderButKeepsTheSides(t *testing.T) {
 	if tx >= mx {
 		t.Errorf("the sides are not left/right: theirs at %d, mine at %d", tx, mx)
 	}
-	if tf, _ := styleAt(s, tx, ty); tf != tk.BubbleOther {
-		t.Errorf("their text colour is %v, want %v", tf, tk.BubbleOther)
+	if tf, _ := styleAt(s, tx, ty); tf != MessageColorValue(tk, "green") {
+		t.Errorf("their text colour is %v, want green", tf)
 	}
-	if mf, _ := styleAt(s, mx, my); mf != tk.BubbleSelf {
-		t.Errorf("my text colour is %v, want %v", mf, tk.BubbleSelf)
+	if mf, _ := styleAt(s, mx, my); mf != MessageColorValue(tk, "blue") {
+		t.Errorf("my text colour is %v, want blue", mf)
 	}
 }
 
