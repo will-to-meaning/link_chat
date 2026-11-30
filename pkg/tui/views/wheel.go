@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	visual "github.com/will-to-meaning/terminal_visuals"
 
 	"link-chat/pkg/i18n"
 	"link-chat/pkg/tui/anim"
@@ -106,9 +107,7 @@ type FanModel struct {
 	// Colors, when set, are each item's own colour (a colour setting's
 	// candidates are printed in that colour); zero keeps the usual one.
 	Colors []tcell.Color
-	// Muted draws the fan held still with only its selected item and its line:
-	// it is the parent of a submenu that has the keyboard, and its other items
-	// would be in the submenu's way.
+	// Muted keeps the parent visible while its submenu has the keyboard.
 	Muted bool
 	// Sideways keeps the fan to the left or right of its anchor.
 	Sideways bool
@@ -120,92 +119,29 @@ type FanModel struct {
 	Prefer FanDir
 }
 
-// The timing of the opening and the closing (spec tui-quick-wheel / 转盘动画).
-//
-// Opening: the line grows out of the selected thing; then the items light up
-// ring by ring, the middle one first and the outer ones clearly later, each to
-// its own brightness, the middle brightest; the background dims all along.
-//
-// Closing is the reverse: every item starts fading at once by the same amount,
-// so the dim outer ones are gone first and the middle one last; then the line
-// draws back into the thing; then the background brightens.
 const (
-	fanLineIn   = 140 * time.Millisecond
-	fanRingGap  = 70 * time.Millisecond
-	fanRingsMax = 420 * time.Millisecond // all the rings' delays together, at most
-	fanItemIn   = 110 * time.Millisecond
 	fanItemsOut = 180 * time.Millisecond
 	fanLineOut  = 130 * time.Millisecond
-	fanBgOut    = 120 * time.Millisecond
 )
 
-// fanRings is how many rings of items there are beside the middle one.
-func fanRings(n int) int { return n - 1 - (n-1)/2 }
+func FanOpenDuration(n int) time.Duration { return visual.FanOpenDuration(n) }
+func FanCloseDuration() time.Duration     { return visual.FanCloseDuration }
+func FanFoldDuration() time.Duration      { return fanItemsOut + fanLineOut }
 
-func fanGap(n int) time.Duration {
-	if k := fanRings(n); k > 0 {
-		if g := fanRingsMax / time.Duration(k); g < fanRingGap {
-			return g
-		}
-	}
-	return fanRingGap
-}
-
-// FanOpenDuration is how long opening n items takes.
-func FanOpenDuration(n int) time.Duration {
-	return fanLineIn + time.Duration(fanRings(n))*fanGap(n) + fanItemIn
-}
-
-// FanCloseDuration is how long closing takes.
-func FanCloseDuration() time.Duration { return fanItemsOut + fanLineOut + fanBgOut }
-
-// FanFoldDuration is how long a submenu takes to fold back into its item: its
-// items fade and its line draws back; there is no background to restore.
-func FanFoldDuration() time.Duration { return fanItemsOut + fanLineOut }
-
-// fanLevel is the full brightness of an item k rings from the middle: 1 in the
-// middle, falling evenly to 0.3 at the outermost ring.
-func fanLevel(k, rings int) float64 {
-	return 1 - 0.7*float64(k)/float64(maxInt(rings, 3))
-}
-
-func fanClamp(v float64) float64 { return math.Max(0, math.Min(1, v)) }
-
-func fanEase(p float64) float64 { p = fanClamp(p); return 1 - (1-p)*(1-p) }
-
-// fanFrame is the animation at one instant.
 type fanFrame struct {
 	line, dim float64
-	ring      func(k int) float64 // brightness of the items k rings out
-	settled   bool                // fully open and still
+	ring      func(distance int) float64
+	settled   bool
 }
 
 func fanFrameAt(m FanModel) fanFrame {
-	n := len(m.Labels)
-	rings := fanRings(n)
+	duration := visual.FanOpenDuration(len(m.Labels))
+	age := m.Since
 	if !m.Motion {
-		return fanFrame{line: 1, dim: 1, settled: true, ring: func(k int) float64 { return fanLevel(k, rings) }}
+		age = duration
 	}
-	t := m.Since
-	frac := func(d, of time.Duration) float64 { return fanClamp(float64(d) / float64(of)) }
-	if m.Closing {
-		q := frac(t, fanItemsOut)
-		return fanFrame{
-			ring: func(k int) float64 { return math.Max(0, fanLevel(k, rings)-q) },
-			line: 1 - frac(t-fanItemsOut, fanLineOut),
-			dim:  1 - frac(t-fanItemsOut-fanLineOut, fanBgOut),
-		}
-	}
-	gap := fanGap(n)
-	open := FanOpenDuration(n)
-	return fanFrame{
-		line: fanEase(float64(t) / float64(fanLineIn)),
-		dim:  fanEase(float64(t) / float64(open)),
-		ring: func(k int) float64 {
-			return fanLevel(k, rings) * fanEase(float64(t-fanLineIn-time.Duration(k)*gap)/float64(fanItemIn))
-		},
-		settled: t >= open,
-	}
+	shared := visual.FanAt(len(m.Labels), age, m.Motion && m.Closing)
+	return fanFrame{line: shared.Connector, dim: shared.Shade, ring: shared.Ring, settled: age >= duration}
 }
 
 // FanWheel draws the fan.
@@ -573,11 +509,12 @@ func (v FanWheel) Draw(s tcell.Screen, c widget.Rect, m FanModel) (widget.Rect, 
 		}
 	}
 	if m.Muted {
+		ring := fr.ring
 		fr.ring = func(k int) float64 {
 			if k == 0 {
 				return 1
 			}
-			return 0
+			return .72 * ring(k)
 		}
 		fr.settled = false
 	}
@@ -709,15 +646,28 @@ func (v FanWheel) Draw(s tcell.Screen, c widget.Rect, m FanModel) (widget.Rect, 
 // A fan beside its anchor is a column, so ↑↓ turn it; one above or below has
 // its items either side of the line, so ←→ do.
 func FanKeys(dir FanDir) (next, prev, out, back tcell.Key) {
+	direction := visual.FanRight
 	switch dir {
 	case FanLeft:
-		return tcell.KeyDown, tcell.KeyUp, tcell.KeyLeft, tcell.KeyRight
+		direction = visual.FanLeft
 	case FanUp:
-		return tcell.KeyRight, tcell.KeyLeft, tcell.KeyUp, tcell.KeyDown
+		direction = visual.FanUp
 	case FanDown:
-		return tcell.KeyRight, tcell.KeyLeft, tcell.KeyDown, tcell.KeyUp
+		direction = visual.FanDown
 	}
-	return tcell.KeyDown, tcell.KeyUp, tcell.KeyRight, tcell.KeyLeft
+	for arrow, key := range [...]tcell.Key{tcell.KeyRight, tcell.KeyLeft, tcell.KeyDown, tcell.KeyUp} {
+		switch direction.Action(visual.FanDirection(arrow)) {
+		case visual.FanNext:
+			next = key
+		case visual.FanPrevious:
+			prev = key
+		case visual.FanEnter:
+			out = key
+		case visual.FanBack:
+			back = key
+		}
+	}
+	return
 }
 
 // Bounds is the rectangle the fan's items and line cover in c.
@@ -771,15 +721,12 @@ func (v FanWheel) Cover(c widget.Rect, m FanModel) []widget.Rect {
 	return append([]widget.Rect{box}, line...)
 }
 
-// Trail is what a muted fan still shows, for shading under it: its line and
-// its selected item, as it is now.
+// Trail returns the visible labels and connector of the parent fan.
 func (v FanWheel) Trail(c widget.Rect, m FanModel) []widget.Rect {
 	pl := planFan(m.Labels, m.Sel, m.Anchor, c, m.Sideways, m.Shallow, m.Prefer)
 	var out []widget.Rect
 	for _, it := range pl.items {
-		if it.d == 0 {
-			out = append(out, widget.Rect{X: it.x - 1, Y: it.y, W: layout.StringWidth(it.text) + 2, H: 1})
-		}
+		out = append(out, widget.Rect{X: it.x - 1, Y: it.y, W: layout.StringWidth(it.text) + 2, H: 1})
 	}
 	for _, pt := range pl.line {
 		out = append(out, widget.Rect{X: pt.x - 1, Y: pt.y, W: 3, H: 1})
@@ -814,18 +761,9 @@ func (v FanWheel) Shade(s tcell.Screen, areas []widget.Rect, keep []widget.Rect,
 	if area.W == 0 || strength <= 0 {
 		return
 	}
-	// dist is how far (x, y) is from the nearest area, 0 inside one.
-	dist := func(x, y int) float64 {
-		best := math.Inf(1)
-		for _, a := range areas {
-			if a.W == 0 {
-				continue
-			}
-			dx := float64(maxInt(0, maxInt(a.X-x, x-(a.X+a.W-1)))) / 2
-			dy := float64(maxInt(0, maxInt(a.Y-y, y-(a.Y+a.H-1))))
-			best = math.Min(best, math.Sqrt(dx*dx+dy*dy))
-		}
-		return best
+	regions := make([]visual.FanRect, 0, len(areas))
+	for _, r := range areas {
+		regions = append(regions, visual.FanRect{X: r.X, Y: r.Y, Width: r.W, Height: r.H})
 	}
 	sw, sh := s.Size()
 	fx := int(fanFeather * 2)
@@ -842,7 +780,7 @@ func (v FanWheel) Shade(s tcell.Screen, areas []widget.Rect, keep []widget.Rect,
 					kept = true
 				}
 			}
-			t := (1 - dist(x, y)/fanFeather) * strength
+			t := visual.Feather(x, y, regions, fanFeather) * strength
 			if !kept && t > 0 {
 				f, b, attrs := st.Decompose()
 				s.SetContent(x, y, mainc, comb, tcell.StyleDefault.Foreground(v.fade(f, t)).Background(v.fade(b, t)).Attributes(attrs&^tcell.AttrBold))

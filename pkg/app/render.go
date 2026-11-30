@@ -3,6 +3,8 @@ package app
 import (
 	"time"
 
+	visual "github.com/will-to-meaning/terminal_visuals"
+
 	"link-chat/pkg/client"
 	"link-chat/pkg/i18n"
 	"link-chat/pkg/protocol"
@@ -336,8 +338,15 @@ func (a *App) renderDialog(w, h int) {
 	case views.DialogRecover:
 		d.RenderRecover(a.scr, w, h, a.ui.Recover, a.lang)
 	case views.DialogLogout:
+		now := nowTime()
+		a.ui.Logout.Reveal = a.animated()
+		a.ui.Logout.OpenAge = now.Sub(a.anim.logoutOpenedAt)
 		a.ui.Logout.Shimmer = a.animated()
-		a.ui.Logout.Elapsed = nowTime().Sub(a.anim.buttonStart)
+		focusAt := a.anim.buttonStart
+		if visibleAt := a.anim.logoutOpenedAt.Add(visual.DialogOpenDuration); visibleAt.After(focusAt) {
+			focusAt = visibleAt
+		}
+		a.ui.Logout.Elapsed = now.Sub(focusAt)
 		a.ui.Logout.Depth = a.animDepth()
 		d.RenderLogout(a.scr, w, h, a.ui.Logout, a.lang)
 	case views.DialogSessionReplaced:

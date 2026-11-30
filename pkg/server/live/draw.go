@@ -26,9 +26,11 @@ var categoryColor = map[server.ActivityCategory]tcell.Color{
 }
 
 var (
-	bright = tcell.StyleDefault.Foreground(tcell.ColorWhite)
-	muted  = tcell.StyleDefault.Foreground(tcell.ColorGray)
-	accent = tcell.StyleDefault.Foreground(tcell.ColorAqua)
+	dashboardBlack = tcell.NewHexColor(0x000000)
+	dashboardBase  = tcell.StyleDefault.Background(dashboardBlack)
+	bright         = dashboardBase.Foreground(tcell.ColorWhite)
+	muted          = dashboardBase.Foreground(tcell.ColorGray)
+	accent         = dashboardBase.Foreground(tcell.ColorAqua)
 )
 
 type point struct{ x, y int }
@@ -74,7 +76,7 @@ func (d *dashboard) draw(screen tcell.Screen, now time.Time) {
 
 func (d *dashboard) paint(screen tcell.Screen, now time.Time) []workspacePane {
 	w, h := screen.Size()
-	screen.Clear()
+	screen.Fill(' ', dashboardBase)
 	if w < 2 || h < 1 {
 		return nil
 	}
@@ -137,8 +139,8 @@ func (d *dashboard) paint(screen tcell.Screen, now time.Time) []workspacePane {
 	if !users.Empty() {
 		put(screen, users.X+1, users.Y, users.X+users.W, accent.Bold(true), tr(d.lang, "用户", "Users"))
 		if users.W >= 35 {
-			x := put(screen, users.X+8, users.Y, users.X+users.W, tcell.StyleDefault.Foreground(tcell.ColorLightGreen), tr(d.lang, "浅绿新登录", "New login"))
-			put(screen, x+2, users.Y, users.X+users.W, tcell.StyleDefault.Foreground(tcell.ColorGreen), tr(d.lang, "深绿长在线", "Long online"))
+			x := put(screen, users.X+8, users.Y, users.X+users.W, dashboardBase.Foreground(tcell.ColorLightGreen), tr(d.lang, "浅绿新登录", "New login"))
+			put(screen, x+2, users.Y, users.X+users.W, dashboardBase.Foreground(tcell.ColorGreen), tr(d.lang, "深绿长在线", "Long online"))
 		}
 	}
 	if !channels.Empty() {
@@ -249,7 +251,7 @@ func userStyle(user server.LiveUser, now time.Time) tcell.Style {
 	case age >= time.Minute:
 		color = tcell.ColorLightGreen
 	}
-	return tcell.StyleDefault.Foreground(color)
+	return dashboardBase.Foreground(color)
 }
 
 func (d *dashboard) drawChannels(screen tcell.Screen, area widget.Rect, now time.Time) (map[string]point, []widget.Rect) {
@@ -287,7 +289,7 @@ func (d *dashboard) drawChannels(screen tcell.Screen, area widget.Rect, now time
 		case age >= 7*time.Second:
 			style = muted
 		case age >= 5*time.Second:
-			style = tcell.StyleDefault.Foreground(tcell.ColorTeal)
+			style = dashboardBase.Foreground(tcell.ColorTeal)
 		}
 		box := widget.Rect{X: area.X + 1, Y: area.Y + i*3, W: area.W - 1, H: 3}
 		drawWorkspaceFrame(screen, box, style)
@@ -422,7 +424,7 @@ func (d *dashboard) drawActivityPanel(screen tcell.Screen, bounds widget.Rect, c
 		return
 	}
 	panel := d.panels[category]
-	style := tcell.StyleDefault.Foreground(categoryColor[category]).Bold(true)
+	style := dashboardBase.Foreground(categoryColor[category]).Bold(true)
 	put(screen, body.X, body.Y, end, style, fmt.Sprintf("%s %d", categoryName(d.lang, category), panel.Total))
 	for row := 0; row < min(body.H-1, len(panel.Recent)); row++ {
 		entry := panel.Recent[len(panel.Recent)-1-row]
@@ -461,7 +463,7 @@ func (d *dashboard) drawSystemPanel(screen tcell.Screen, left, right, top, botto
 	slices.SortStableFunc(panel.Recent, func(a, b server.ActivityEntry) int {
 		return time.UnixMilli(b.At).Compare(time.UnixMilli(a.At))
 	})
-	style := tcell.StyleDefault.Foreground(categoryColor[server.ActivitySystem]).Bold(true)
+	style := dashboardBase.Foreground(categoryColor[server.ActivitySystem]).Bold(true)
 	x := put(screen, left+1, top, titleRight, style, fmt.Sprintf("%s %d", categoryName(d.lang, server.ActivitySystem), panel.Total))
 	if !expanded {
 		hint := tr(d.lang, "S 展开", "S Expand")

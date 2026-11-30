@@ -8,11 +8,10 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	visual "github.com/will-to-meaning/terminal_visuals"
 
 	"link-chat/pkg/i18n"
 	"link-chat/pkg/server"
-	"link-chat/pkg/tui/anim"
-	"link-chat/pkg/tui/views"
 )
 
 type shutdownTestSource struct{ simulation bool }
@@ -217,10 +216,10 @@ func TestQuitDialogDimsDashboardAndHighlightsSelection(t *testing.T) {
 	d := dashboard{}
 	paint := func(choice quitChoice) {
 		d.paint(screen, time.Now())
-		drawQuitDialog(screen, choice, anim.ButtonShimmer.Travel, i18n.ZH)
+		drawQuitDialog(screen, choice, -1, visual.ButtonSweepDuration, i18n.ZH)
 	}
-	tokens := dashboardOverlayTheme(screen)
-	buttonY := (height-11)/2 + 7
+	palette := visual.PaletteFor("black")
+	buttonY := (height-11)/2 + 6
 	buttonColors := func(label rune) (tcell.Color, tcell.Color) {
 		t.Helper()
 		for x := range width {
@@ -233,10 +232,12 @@ func TestQuitDialogDimsDashboardAndHighlightsSelection(t *testing.T) {
 		t.Fatalf("button %q is missing", label)
 		return tcell.ColorDefault, tcell.ColorDefault
 	}
-	assertButton := func(label rune, want tcell.Color) {
+	assertButton := func(label rune, color visual.RGB) {
 		t.Helper()
-		if fg, bg := buttonColors(label); fg != want || bg != tokens.Surface {
-			t.Fatalf("button %q colors = %v, %v; want %v, %v", label, fg, bg, want, tokens.Surface)
+		want := tcell.NewHexColor(int32(color))
+		surface := tcell.NewHexColor(int32(palette.Surface))
+		if fg, bg := buttonColors(label); fg != want || bg != surface {
+			t.Fatalf("button %q colors = %v, %v; want %v, %v", label, fg, bg, want, surface)
 		}
 	}
 
@@ -244,11 +245,11 @@ func TestQuitDialogDimsDashboardAndHighlightsSelection(t *testing.T) {
 	if glyph, style, _ := screen.Get(1, 0); glyph != "实" || style != style.Dim(true) {
 		t.Fatalf("expected a dimmed but visible dashboard, got %q with %v", glyph, style)
 	}
-	assertButton('取', tokens.Accent)
-	assertButton('关', tokens.TextMuted)
+	assertButton('取', palette.Accent)
+	assertButton('关', palette.Muted)
 	paint(quitConfirm)
-	assertButton('关', tokens.Accent)
-	assertButton('取', tokens.TextMuted)
+	assertButton('关', palette.Danger)
+	assertButton('取', palette.Muted)
 }
 
 func TestDashboardMenuFansOutFromLeft(t *testing.T) {
@@ -259,11 +260,21 @@ func TestDashboardMenuFansOutFromLeft(t *testing.T) {
 	d.paint(screen, now)
 	m := openDashboardMenu(now.Add(-time.Second), &d, false, menuNone)
 	m.draw(screen, now)
-	if m.direction != views.FanRight {
-		t.Fatalf("menu direction = %v, want right from the left edge", m.direction)
+	if direction := m.fanLayout(dashboardMenuArea(screen), m.selected, nil).Direction; direction != visual.FanRight {
+		t.Fatalf("menu direction = %v, want right from the left edge", direction)
 	}
-	if marker, _, _ := screen.Get(0, height/2); marker != "│" && marker != "|" {
-		t.Fatalf("left edge is missing the menu anchor: %q", marker)
+	if junction, _, _ := screen.Get(0, height/2); junction != "├" {
+		t.Fatalf("the menu should start at the left screen edge: %q", junction)
+	}
+	for x := 1; x <= 6; x++ {
+		if connector, _, _ := screen.Get(x, height/2); connector != "─" {
+			t.Fatalf("the connector should extend continuously from the edge, column %d: %q", x, connector)
+		}
+	}
+	_, style, _ := screen.Get(width-1, height-1)
+	_, background, _ := style.Decompose()
+	if background != dashboardBlack {
+		t.Fatal("background outside the menu should stay black")
 	}
 	if got := screenText(screen); !strings.Contains(got, "展开系统日志") || !strings.Contains(got, "17:25:08") {
 		t.Fatalf("menu and clock should both be visible: %s", got)
@@ -443,5 +454,52 @@ func TestShutdownClosesWholeUnitsOnePaneAtATime(t *testing.T) {
 	}
 	if !timeline.drawShutdown(screen, &d, now.Add(2*time.Second), server.ShutdownDrained) {
 		t.Fatal("fast shutdown animation should finish within two seconds")
+	}
+}
+
+func TestDashboardSubmenuKeepsItsParentVisible(t *testing.T) {
+	screen := simulationScreen(t, 80, 24)
+	now := time.Now()
+	d := dashboard{still: true}
+	parent := openDashboardMenu(now, &d, false, menuNone)
+	parent.selected = 3
+	if action := parent.handle(screen, tcell.KeyRight, now); action != menuFilters {
+		t.Fatal("right should open the selected submenu")
+	}
+	child := openDashboardMenu(now, &d, false, menuFilters)
+	child.parent = &parent
+	d.paint(screen, now)
+	child.draw(screen, now)
+	text := screenText(screen)
+	for _, label := range []string{"筛选日志", "查看连接", "展开系统日志", "全部日志"} {
+		if !strings.Contains(text, label) {
+			t.Fatalf("both menu levels should be visible, missing %q", label)
+		}
+	}
+	if action := child.handle(screen, tcell.KeyRight, now); action != menuNone {
+		t.Fatal("right should neither confirm a leaf nor open a third level")
+	}
+	if action := child.handle(screen, tcell.KeyLeft, now); action != menuParent || parent.selected != 3 {
+		t.Fatal("left should restore the original parent selection")
+	}
+}
+
+func TestQuitDialogOpensWithTwoLines(t *testing.T) {
+	const width, height = 80, 24
+	screen := simulationScreen(t, width, height)
+	drawQuitDialog(screen, quitCancel, visual.DialogOpenDuration/2, -1, i18n.ZH)
+	rows := 0
+	for y := 0; y < height; y++ {
+		if glyph, _, _ := screen.Get(width/2, y); glyph == "─" {
+			rows++
+		}
+	}
+	if rows != 2 || strings.Contains(screenText(screen), i18n.ShutdownConfirmTitle.Get(i18n.ZH)) {
+		t.Fatal("opening should expose two lines before displaying the dialog")
+	}
+	screen.Clear()
+	drawQuitDialog(screen, quitCancel, visual.DialogOpenDuration, -1, i18n.ZH)
+	if !strings.Contains(screenText(screen), i18n.ShutdownConfirmTitle.Get(i18n.ZH)) {
+		t.Fatal("the title should be visible after the reveal")
 	}
 }

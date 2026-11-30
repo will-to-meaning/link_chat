@@ -95,7 +95,7 @@ func dashboardWorkspace(w, h int) workspaceLayout {
 	return layout
 }
 
-var workspaceBorder = tcell.StyleDefault.Foreground(tcell.NewHexColor(0x537384))
+var workspaceBorder = dashboardBase.Foreground(tcell.NewHexColor(0x537384))
 
 func paneContent(r widget.Rect) widget.Rect {
 	edge := uniseg.StringWidth("│")

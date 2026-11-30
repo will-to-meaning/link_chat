@@ -145,7 +145,7 @@ func captureCells(screen tcell.Screen, bounds widget.Rect, exclude []widget.Rect
 					break
 				}
 			}
-			if !excluded && glyph != "" && (glyph != " " || style != tcell.StyleDefault) {
+			if !excluded && glyph != "" && (glyph != " " || (style != tcell.StyleDefault && style != dashboardBase)) {
 				cells = append(cells, shutdownCell{x, y, glyph, style})
 			}
 			x += max(1, width)
@@ -267,7 +267,7 @@ func drawShutdownProgress(screen tcell.Screen, percent int, detail string, elaps
 		return
 	}
 
-	background := tcell.NewHexColor(0x101923)
+	background := dashboardBlack
 	withCard := func(style tcell.Style) tcell.Style {
 		return style.Background(background)
 	}
@@ -361,7 +361,7 @@ func clipModule(screen tcell.Screen, r widget.Rect, visible float64) {
 			_, _, cells := screen.Get(x, y)
 			cells = max(1, cells)
 			if y < top || y >= top+height || x < left || x+cells > left+width {
-				screen.PutStrStyled(x, y, strings.Repeat(" ", cells), tcell.StyleDefault)
+				screen.PutStrStyled(x, y, strings.Repeat(" ", cells), dashboardBase)
 			}
 			x += cells
 		}

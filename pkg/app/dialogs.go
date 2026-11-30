@@ -663,6 +663,7 @@ func (a *App) failPrompt(msg string) {
 func (a *App) openLogoutConfirm() {
 	a.ui.Logout = views.LogoutModel{Focus: views.LogoutCancel}
 	a.anim.buttonStart = nowTime()
+	a.anim.logoutOpenedAt = a.anim.buttonStart
 	a.ui.Dialog = views.DialogLogout
 }
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	visual "github.com/will-to-meaning/terminal_visuals"
 
 	"link-chat/pkg/client"
 	"link-chat/pkg/i18n"
@@ -99,6 +100,7 @@ func confirmButtons(t *testing.T, scr tcell.SimulationScreen) (widget.Rect, []fo
 func TestLogoutConfirmIsFormalAndSymmetric(t *testing.T) {
 	for _, sw := range []bool{false} {
 		a, _ := signedInApp(t)
+		a.st.MotionOff = true // Check the settled dialog layout.
 		a.openLogoutConfirm()
 		a.render()
 		scr := a.scr.(tcell.SimulationScreen)
@@ -338,4 +340,29 @@ func TestExitTimelineIsTheEntranceReversed(t *testing.T) {
 		t.Fatalf("the exit is %v at its full duration", p)
 	}
 	_ = protocol.Version
+}
+
+func TestLogoutConfirmUsesSharedTwoLineReveal(t *testing.T) {
+	a, now := signedInApp(t)
+	a.openLogoutConfirm()
+	*now = now.Add(visual.DialogOpenDuration / 2)
+	screen := a.scr.(tcell.SimulationScreen)
+	w, h := screen.Size()
+	screen.Clear()
+	a.renderDialog(w, h)
+	lines := 0
+	for y := 0; y < h; y++ {
+		if glyph, _, _ := screen.Get(w/2, y); glyph == "─" {
+			lines++
+		}
+	}
+	if lines != 2 || strings.Contains(screenText(screen), i18n.LogoutTitle.Get(a.lang)) {
+		t.Fatal("the opening frame should show two rules before the confirmation appears")
+	}
+	*now = now.Add(visual.DialogOpenDuration)
+	screen.Clear()
+	a.renderDialog(w, h)
+	if !strings.Contains(screenText(screen), i18n.LogoutTitle.Get(a.lang)) {
+		t.Fatal("the confirmation should be visible after the reveal")
+	}
 }

@@ -4,12 +4,11 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
-	"github.com/rivo/uniseg"
+	visual "github.com/will-to-meaning/terminal_visuals"
 
 	"link-chat/pkg/i18n"
 	"link-chat/pkg/tui/anim"
-	"link-chat/pkg/tui/theme"
-	"link-chat/pkg/tui/views"
+	"link-chat/pkg/tui/layout"
 )
 
 type quitChoice int
@@ -42,31 +41,37 @@ func (choice *quitChoice) handle(event *tcell.EventKey) bool {
 	return false
 }
 
-func (choice quitChoice) sweeping(age time.Duration) bool {
-	return choice != quitHidden && age < anim.ButtonShimmer.Travel
+func (choice quitChoice) animating(openAge, focusAge time.Duration) bool {
+	return choice != quitHidden && (openAge < visual.DialogOpenDuration || focusAge < visual.ButtonSweepDuration)
 }
 
-func dashboardOverlayTheme(screen tcell.Screen) theme.Tokens {
-	capacity := theme.ColorTrue
-	colors := screen.Colors()
-	switch {
-	case colors <= 8:
-		capacity = theme.ColorMono
-	case colors <= 256:
-		capacity = theme.Color256
-	}
-	return theme.NewTokens(theme.Ink, capacity, uniseg.StringWidth("─") == 1)
-}
-
-func drawQuitDialog(screen tcell.Screen, choice quitChoice, focusAge time.Duration, lang i18n.Lang) {
+func drawQuitDialog(screen tcell.Screen, choice quitChoice, openAge, focusAge time.Duration, lang i18n.Lang) {
 	dimDashboard(screen)
-	views.Dialog{T: dashboardOverlayTheme(screen)}.RenderShutdownConfirm(screen, choice == quitConfirm, max(0, focusAge), lang)
+	w, h := screen.Size()
+	dialog := visual.Dialog{
+		Title:   i18n.ShutdownConfirmTitle.Get(lang),
+		Message: i18n.ShutdownConfirmBody.Get(lang),
+		Buttons: []visual.DialogButton{
+			{Label: i18n.Cancel.Get(lang)},
+			{Label: i18n.ShutdownConfirmAction.Get(lang), Danger: true},
+		},
+		OpenAge:  openAge,
+		FocusAge: focusAge,
+	}
+	if choice == quitConfirm {
+		dialog.Selected = 1
+	}
+	dialog.Draw(w, h, visual.PaletteFor("black"), layout.StringWidth, layout.Truncate, func(x, y int, text string, style visual.DialogStyle) {
+		st := tcell.StyleDefault.Foreground(tcell.NewHexColor(int32(style.Foreground))).
+			Background(tcell.NewHexColor(int32(style.Background))).Bold(style.Bold)
+		screen.PutStrStyled(x, y, text, st)
+	})
 	screen.Show()
 }
 
 func dimDashboard(screen tcell.Screen) {
 	w, h := screen.Size()
-	black := tcell.ColorBlack
+	black := dashboardBlack
 	for y := range h {
 		for x := 0; x < w; {
 			glyph, style, width := screen.Get(x, y)

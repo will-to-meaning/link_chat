@@ -168,14 +168,14 @@ func TestFanAnimationOrder(t *testing.T) {
 	at := func(since time.Duration, closing bool) string {
 		return strings.Join(fanRows(t, 100, 24, FanModel{Labels: fanLabels, Sel: fanMid, Anchor: anchor, Motion: true, Since: since, Closing: closing}), "\n")
 	}
-	if f := at(fanLineIn/2, false); strings.Contains(f, "删除好友") || !strings.Contains(f, "─") {
+	if f := at(70*time.Millisecond, false); strings.Contains(f, "删除好友") || !strings.Contains(f, "─") {
 		t.Fatalf("mid-line: items already shown or no line:\n%s", f)
 	}
-	f := at(fanLineIn+fanItemIn/2, false)
+	f := at(195*time.Millisecond, false)
 	if !strings.Contains(f, "删除好友") || strings.Contains(f, "查看主页") || strings.Contains(f, "发消息") {
 		t.Fatalf("the middle item should light before the others:\n%s", f)
 	}
-	f = at(fanLineIn+fanRingGap+fanItemIn/2, false)
+	f = at(265*time.Millisecond, false)
 	if !strings.Contains(f, "查看主页") || strings.Contains(f, "发消息") {
 		t.Fatalf("the second ring should light before the third:\n%s", f)
 	}

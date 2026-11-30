@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	visual "github.com/will-to-meaning/terminal_visuals"
 
 	"link-chat/pkg/i18n"
 	"link-chat/pkg/tui/anim"
@@ -207,7 +208,9 @@ const (
 
 // LogoutModel is the sign-out confirmation.
 type LogoutModel struct {
-	Focus LogoutChoice
+	Focus   LogoutChoice
+	Reveal  bool
+	OpenAge time.Duration
 	// The focused button's light band: on, its clock, and the colour tier.
 	Shimmer bool
 	Elapsed time.Duration
@@ -457,12 +460,12 @@ func (v Dialog) surfaceOn(st tcell.Style) tcell.Style {
 // the right. Measured against the label alone it would be on top of it almost at
 // once and look like a flash.
 func (v Dialog) shimmerLabel(bc *widget.Canvas, labelX, y int, label string, innerW int, rest tcell.Color, b ButtonState) {
-	band := anim.ButtonShimmer
+	band := (visual.Sweep{Duration: visual.ButtonSweepDuration, Radius: 3.2}).Loop(b.Elapsed, anim.ButtonShimmer.Pause, innerW)
 	hi := v.T.Text
 
 	marker := -1
 	if b.Depth == anim.DepthMono {
-		marker = band.ShimmerMarker(innerW, b.Elapsed)
+		marker = anim.ButtonShimmer.ShimmerMarker(innerW, b.Elapsed)
 	}
 
 	cell := 0
@@ -481,7 +484,7 @@ func (v Dialog) shimmerLabel(bc *widget.Canvas, labelX, y int, label string, inn
 				style = style.Bold(true).Underline(true)
 			}
 		default:
-			br := band.Brightness(pos, innerW, b.Elapsed)
+			br := max(band.Strength(pos), band.Strength(pos+w-1))
 			style = v.T.SurfaceStyle().Foreground(anim.ShimmerColor(rest, hi, br, b.Depth))
 		}
 		bc.Text(labelX+cell, y, string(r), style)
@@ -678,6 +681,19 @@ const confirmButtonGap = 4
 // pair, so the dialog is symmetric (spec tui-login-stage / 退出登录的确认).
 func (v Dialog) RenderLogout(s tcell.Screen, w, h int, m LogoutModel, lang i18n.Lang) {
 	box := LogoutPanelRect(w, h)
+	if m.Reveal && box.H >= 5 && m.OpenAge >= 0 && m.OpenAge < visual.DialogOpenDuration {
+		progress := visual.EaseInOutCubic(float64(m.OpenAge) / float64(visual.DialogOpenDuration))
+		top, bottom := visual.SplitLines(box.H, progress)
+		c := widget.NewCanvas(s, v.T, box)
+		for row := top + 1; row < bottom; row++ {
+			c.TextFill(0, row, box.W, "", v.T.SurfaceStyle())
+		}
+		c.Rule(top, v.T.Accented())
+		if bottom != top {
+			c.Rule(bottom, v.T.Accented())
+		}
+		return
+	}
 	// A one-cell moat of plain background around the panel: floating over the
 	// main interface, its border would otherwise run straight into the list's
 	// divider and the message bubbles and read as one tangle of lines.

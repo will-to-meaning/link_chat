@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	visual "github.com/will-to-meaning/terminal_visuals"
 
 	"link-chat/pkg/client"
 	"link-chat/pkg/i18n"
@@ -321,39 +322,21 @@ func (a *App) turnWheel(d int) {
 	w.Sel = to
 }
 
-// wheelRoll is the fan rolling from one end of its list to the other.
-type wheelRoll struct {
-	from, to int
-	at       time.Time
-}
-
-// wheelRollStep is how long the roll shows each item it passes.
-const wheelRollStep = 18 * time.Millisecond
+// wheelRoll is the animation of the list returning to its other end.
+type wheelRoll struct{ visual.FanWrap }
 
 func startRoll(from, to int, animated bool) *wheelRoll {
 	if !animated || from == to {
 		return nil
 	}
-	return &wheelRoll{from: from, to: to, at: nowTime()}
+	return &wheelRoll{visual.FanWrap{From: from, To: to, Started: nowTime()}}
 }
 
-// shown is the item the roll is passing at now, and whether it is still going.
 func (r *wheelRoll) shown(now time.Time) (int, bool) {
 	if r == nil {
 		return 0, false
 	}
-	steps := int(now.Sub(r.at) / wheelRollStep)
-	span := r.to - r.from
-	if span < 0 {
-		span = -span
-	}
-	if steps >= span {
-		return r.to, false
-	}
-	if r.to > r.from {
-		return r.from + steps, true
-	}
-	return r.from - steps, true
+	return r.Selection(now), r.Active(now)
 }
 
 func (a *App) wheelLabels() []string {
@@ -423,8 +406,7 @@ func (a *App) renderWheel(content widget.Rect) {
 		return
 	}
 	// A submenu is open, or folding back: the page shows the candidate plainly,
-	// so nothing is dimmed; the first level keeps only its selected item and
-	// line, and the candidates fan out from that item.
+	// so the page remains visible; the first level stays behind the candidates.
 	sub, labels, since, closing := w.Sub, []string(nil), now.Sub(w.Sub.opened), false
 	if !w.Sub.Open {
 		sc := w.subClosing
@@ -432,17 +414,14 @@ func (a *App) renderWheel(content widget.Rect) {
 	} else {
 		labels = a.choiceLabels(sub.Setting)
 	}
-	// The first level holds still with only its selected item while the
-	// submenu is out; once the submenu has folded away it lights up again
-	// (foldSub sets its clock so the items come back from the middle).
+	// Keep the parent visible and still while the submenu has focus.
 	m.Shimmer, m.Muted, m.Since = false, true, time.Hour
 	m.Labels = sub.labels
 	if closing {
 		m.Labels = a.wheelLabels()
 	}
 	// Only the menu being chosen from is shaded, over the area it can take
-	// whichever item is selected; the first level's remaining item and line
-	// get the same shade under them, so they read the same way. The rest of the
+	// whichever item is selected; the parent labels and line share its shade. The rest of the
 	// page shows the candidate plainly.
 	from, dir := fan.Draw(a.scr, content, m)
 	if !closing {

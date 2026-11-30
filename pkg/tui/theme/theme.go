@@ -9,6 +9,7 @@ package theme
 
 import (
 	"github.com/gdamore/tcell/v2"
+	visual "github.com/will-to-meaning/terminal_visuals"
 )
 
 // Palette is one theme's concrete colours. A view only ever sees Tokens, never
@@ -69,15 +70,17 @@ const (
 
 // Palette definitions.
 //
-// "ink" is the default dark theme: a near-black background, one cyan accent used
+// "ink" is the default dark theme: a black background, one cyan accent used
 // sparingly, and four steps of grey for hierarchy. It is deliberately low
 // contrast in the chrome and high contrast in the content, which is what makes
 // dense terminal UIs readable without looking harsh.
+var black = visual.PaletteFor("black")
+
 var Ink = Palette{
 	Name: "ink",
 
-	Bg:         tcell.NewHexColor(0x12141a),
-	Surface:    tcell.NewHexColor(0x191c24),
+	Bg:         tcell.NewHexColor(int32(black.Background)),
+	Surface:    tcell.NewHexColor(int32(black.Surface)),
 	SurfaceAlt: tcell.NewHexColor(0x1f232d),
 	Text:       tcell.NewHexColor(0xe4e7ee),
 	TextMuted:  tcell.NewHexColor(0x9aa3b2),

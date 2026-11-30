@@ -46,7 +46,8 @@ type animation struct {
 	shimmerStart time.Time
 	// buttonStart is when the sign-in button sweep began. It is reset whenever the
 	// button gains focus, so the band always enters from the left.
-	buttonStart time.Time
+	buttonStart    time.Time
+	logoutOpenedAt time.Time
 	// listStart is when the sidebar's selection sweep began. It is reset whenever
 	// the cursor lands on a new row or the list regains focus, so the band always
 	// enters the newly selected row from the left instead of arriving mid-pass.

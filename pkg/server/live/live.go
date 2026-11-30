@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	visual "github.com/will-to-meaning/terminal_visuals"
 
 	"link-chat/pkg/i18n"
 	"link-chat/pkg/server"
@@ -143,7 +144,7 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 	transition := dashboardTransition{started: time.Now()}
 	confirm := quitHidden
 	var menu dashboardMenu
-	var confirmFocusAt time.Time
+	var confirmOpenedAt, confirmFocusAt time.Time
 	var paintedSecond int64
 	var detailSecond int64
 	var nextSnapshot time.Time
@@ -164,7 +165,8 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 	}
 	openConfirm := func(now time.Time) {
 		menu = dashboardMenu{}
-		confirm, confirmFocusAt = quitCancel, now
+		confirm, confirmOpenedAt = quitCancel, now
+		confirmFocusAt = now.Add(visual.DialogOpenDuration)
 		finishStartup(now)
 	}
 	openDetails := func(page detailPage, now time.Time) {
@@ -211,6 +213,9 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 					}
 					if confirm != quitHidden && confirm != previous {
 						confirmFocusAt = now
+						if opened := confirmOpenedAt.Add(visual.DialogOpenDuration); opened.After(confirmFocusAt) {
+							confirmFocusAt = opened
+						}
 					}
 					break
 				}
@@ -218,16 +223,20 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 				case event.Key() == tcell.KeyCtrlC:
 					openConfirm(now)
 				case menu.open:
-					switch action := menu.handle(event.Key(), now); action {
+					switch action := menu.handle(screen, event.Key(), now); action {
 					case menuQuit:
 						openConfirm(now)
 					case menuNone:
 					case menuFilters, menuSimulation:
+						if menu.parent != nil {
+							break
+						}
+						parent := menu
 						menu = openDashboardMenu(now, &d, paused != nil, action)
+						menu.parent = &parent
 					case menuParent:
-						parent := menu.level
-						menu = openDashboardMenu(now, &d, paused != nil, menuNone)
-						menu.selected = slices.Index(menu.actions, parent)
+						menu = *menu.parent
+						menu.focusAt = now
 					case menuSystemLogs:
 						menu.open, menu.changed = false, now
 						paused, d.page = nil, noDetails
@@ -387,18 +396,18 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 				dirty = true // Repaint once more when the fan finishes closing.
 				continue
 			}
-			focusAge := now.Sub(confirmFocusAt)
+			openAge, focusAge := now.Sub(confirmOpenedAt), now.Sub(confirmFocusAt)
 			linksMoving := d.page == noDetails && !d.systemExpanded && len(d.links) != 0
 			vipMoving := d.page == noDetails && !d.systemExpanded && !d.still && len(d.vipExpiries) != 0
-			if dirty || paused == nil && (paintedSecond != now.Unix() || linksMoving || vipMoving) || !d.still && confirm.sweeping(focusAge) {
+			if dirty || paused == nil && (paintedSecond != now.Unix() || linksMoving || vipMoving) || !d.still && confirm.animating(openAge, focusAge) {
 				if confirm == quitHidden {
 					display.draw(screen, shownAt)
 				} else {
 					display.paint(screen, shownAt)
 					if d.still {
-						focusAge = time.Hour
+						openAge, focusAge = -1, -1
 					}
-					drawQuitDialog(screen, confirm, focusAge, d.lang)
+					drawQuitDialog(screen, confirm, openAge, focusAge, d.lang)
 				}
 				paintedSecond = now.Unix()
 				dirty = false
