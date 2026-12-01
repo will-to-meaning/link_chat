@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"strings"
 	"time"
 
 	"link-chat/pkg/client"
@@ -36,7 +37,7 @@ func (a *App) sendDraft(ctx context.Context, retry bool) {
 			retry = false
 		}
 	}
-	if retry || req.Body == "" {
+	if retry || strings.TrimSpace(req.Body) == "" {
 		return
 	}
 	if req.ClientMsgID == "" {

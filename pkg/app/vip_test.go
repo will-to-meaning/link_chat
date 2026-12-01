@@ -53,11 +53,13 @@ func TestVIPClientRedeemsAndLocksAtExpiry(t *testing.T) {
 	waitSettings(t, a, "the saved Starlight theme", func(c Config) bool { return c.Theme == "starlight" })
 	a.saveVIPSetting("self_text", "orange")
 	waitSettings(t, a, "the saved VIP text color", func(c Config) bool { return c.SelfText == "orange" })
+	a.commitSettingChoice(views.SetCaretEffect, "ripple")
+	waitSettings(t, a, "the saved VIP caret effect", func(c Config) bool { return c.CaretEffect == "ripple" })
 	a.mu.Lock()
 	a.vip.received = time.Now().Add(-61 * time.Second)
 	a.tickVIPLocked()
 	fellBack := !a.vipActive() && a.tokens.Name == "ink" && a.currentValue(views.SetTheme) == "ink" &&
-		a.transcriptLayout().SelfText == ""
+		a.transcriptLayout().SelfText == "" && a.effectiveCaretEffect(nowTime()) == protocol.CaretEffectNone
 	uid := a.st.UserID
 	a.mu.Unlock()
 	if !fellBack {
@@ -80,7 +82,9 @@ func TestVIPClientRedeemsAndLocksAtExpiry(t *testing.T) {
 		a.onTransportEvent(a.tr.Load(), protocol.EvVIPUpdated, payload)
 	}
 	publish("renew-after-expiry", 60, false)
-	waitSettings(t, a, "VIP settings restored on renewal", func(c Config) bool { return c.Theme == "starlight" && c.SelfText == "orange" })
+	waitSettings(t, a, "VIP settings restored on renewal", func(c Config) bool {
+		return c.Theme == "starlight" && c.SelfText == "orange" && c.CaretEffect == "ripple"
+	})
 	publish("revoke", 0, true)
 	waitSettings(t, a, "Ink restored on revoked VIP", func(c Config) bool { return c.Theme == "ink" })
 }
@@ -103,7 +107,14 @@ func TestVIPClientLocksCachedThemeWithoutCapability(t *testing.T) {
 		t.Fatalf("locked preview used %s", a.tokens.Name)
 	}
 	labels := a.choiceLabels(views.SetTheme)
-	if !strings.Contains(labels[len(labels)-1], i18n.VIPOpen.Get(a.lang)) {
+	starIndex := -1
+	for i, value := range a.choiceValues(views.SetTheme) {
+		if value == "starlight" {
+			starIndex = i
+			break
+		}
+	}
+	if starIndex < 0 || !strings.Contains(labels[starIndex], i18n.VIPOpen.Get(a.lang)) {
 		t.Fatalf("the gated choice was not labelled: %v", labels)
 	}
 	a.commitSettingChoice(views.SetTheme, "starlight")
@@ -119,6 +130,67 @@ func TestVIPClientLocksCachedThemeWithoutCapability(t *testing.T) {
 	a.applyAccountSettings(protocol.Settings{"theme": "starlight"})
 	if a.tokens.Name != "ink" || a.cfg.Theme != "ink" {
 		t.Fatalf("a cached VIP preference enabled Starlight")
+	}
+}
+
+func TestStarlightCanBePreviewedWithoutVIP(t *testing.T) {
+	a, _ := newKeyTestApp(t)
+	now := freezeClock(t, time.Unix(5000, 0))
+	a.openSettings()
+	a.settleFold()
+	for cat, category := range views.Categories() {
+		for item, setting := range category.Items {
+			if setting.ID == views.SetTheme {
+				a.ui.SettingsNav = views.SettingsNav{Cat: cat, Item: item, Level: views.LevelChoose}
+			}
+		}
+	}
+	for i, value := range a.choiceValues(views.SetTheme) {
+		if value == "starlight" {
+			a.ui.SettingsNav.Choice = i
+		}
+	}
+	a.openChoiceFan()
+	*now = now.Add(time.Second)
+	_, preview, _ := a.previewLayout()
+	a.render()
+	drawn := a.ui.SettingsDrawn.Preview
+	_, _, style, _ := a.scr.GetContent(drawn.X, drawn.Y)
+	_, bg, _ := style.Decompose()
+	if drawn.Empty() || preview.Name != "starlight" || bg != preview.Bg || a.tokens.Name == "starlight" || a.cfg.Theme == "starlight" {
+		t.Fatal("the selected Starlight palette should appear only in the settings preview")
+	}
+	a.ui.Wheel = wheelState{
+		Open: true, Items: []wheelItem{setting(views.SetTheme, i18n.SetTheme)},
+	}
+	a.openSub(views.SetTheme)
+	a.ui.Wheel.Sub.Sel = a.ui.SettingsNav.Choice
+	a.render()
+	_, _, style, _ = a.scr.GetContent(0, 0)
+	_, bg, _ = style.Decompose()
+	if bg != preview.Bg || a.tokens.Name == "starlight" || a.cfg.Theme == "starlight" {
+		t.Fatal("the wheel should render the candidate for one frame without applying it")
+	}
+	a.commitSettingChoice(views.SetTheme, "starlight")
+	if a.cfg.Theme == "starlight" || !a.st.StatusErr {
+		t.Fatal("previewing Starlight must not unlock saving it")
+	}
+}
+
+func TestVIPRequiredNoticeExpires(t *testing.T) {
+	a, _ := newKeyTestApp(t)
+	now := freezeClock(t, time.Unix(5000, 0))
+	a.commitSettingChoice(views.SetTheme, "starlight")
+	if !a.st.StatusErr || a.st.StatusMsg != i18n.VIPRequired.Get(a.lang) {
+		t.Fatal("expected the VIP requirement as an error notice")
+	}
+	a.expireStatus(now.Add(statusLife - time.Millisecond))
+	if a.st.StatusMsg == "" {
+		t.Fatal("the VIP notice disappeared early")
+	}
+	a.expireStatus(now.Add(statusLife + time.Millisecond))
+	if a.st.StatusErr || a.st.StatusMsg != "" {
+		t.Fatal("the VIP notice stayed after its timeout")
 	}
 }
 
@@ -171,7 +243,7 @@ func TestVIPCenterNavigation(t *testing.T) {
 	a.handleKey(ctx, specialKey(tcell.KeyRight))
 	a.render()
 	screen := screenText(a.scr.(tcell.SimulationScreen))
-	for _, want := range []string{"VIP Center", "Redeem your vip perks", "Starlight theme", "Channel perks (planned)"} {
+	for _, want := range []string{"VIP Center", "Redeem your vip perks", "VIP themes", "Channel perks (planned)"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("VIP Center is missing %q", want)
 		}

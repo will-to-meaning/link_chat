@@ -33,6 +33,10 @@ func (a *App) choiceValues(id views.SettingID) []string {
 		return Densities
 	case views.SetTimeFormat:
 		return TimeFormats
+	case views.SetComposeKeys:
+		return []string{composeCtrlEnterSend, composeEnterSend}
+	case views.SetCaretEffect:
+		return protocol.SettingChoices(protocol.CaretEffectKey)
 	case views.SetLanguage:
 		return []string{string(i18n.ZH), string(i18n.EN)}
 	case views.SetMsgBorder, views.SetMsgTime:
@@ -76,6 +80,12 @@ func (a *App) valueLabel(id views.SettingID, v string) string {
 		if v == "starlight" {
 			return i18n.ThemeStarlight.Get(a.lang)
 		}
+		if v == "tech" {
+			return i18n.ThemeTech.Get(a.lang)
+		}
+		if v == "rain" {
+			return i18n.ThemeRain.Get(a.lang)
+		}
 		if v == "paper" {
 			return i18n.ThemePaper.Get(a.lang)
 		}
@@ -92,6 +102,13 @@ func (a *App) valueLabel(id views.SettingID, v string) string {
 			return i18n.Time12h.Get(a.lang)
 		}
 		return i18n.Time24h.Get(a.lang)
+	case views.SetComposeKeys:
+		if v == composeEnterSend {
+			return i18n.KeySend.Get(a.lang)
+		}
+		return i18n.KeyCtrlEnterSend.Get(a.lang)
+	case views.SetCaretEffect:
+		return caretEffectLabel(v).Get(a.lang)
 	case views.SetLanguage:
 		return langName(i18n.Lang(v))
 	case views.SetMsgBorder, views.SetMsgTime:
@@ -139,6 +156,10 @@ func (a *App) currentValue(id views.SettingID) string {
 			return "24h"
 		}
 		return "12h"
+	case views.SetComposeKeys:
+		return a.cfg.composeKeyMode()
+	case views.SetCaretEffect:
+		return a.effectiveCaretEffect(nowTime())
 	case views.SetLanguage:
 		return string(a.lang)
 	case views.SetMsgBorder:
@@ -181,6 +202,8 @@ func (a *App) settingText(id views.SettingID) string {
 		return a.st.ServerURL
 	case views.SetCredStore:
 		return credStoreName(a.creds, a.lang)
+	case views.SetCaretEffect:
+		return a.caretEffectSettingText()
 	}
 	return a.valueLabel(id, a.currentValue(id))
 }
@@ -267,6 +290,9 @@ func (a *App) handleSettingsPageKey(ev *tcell.EventKey) {
 }
 
 func (a *App) commitSettingChoice(id views.SettingID, value string) {
+	if id == views.SetCaretEffect && a.commitCaretTrialChoice(value) {
+		return
+	}
 	key := settingKey(id)
 	requiresVIP := protocol.SettingRequiresVIP(key, value)
 	a.mu.Lock()
@@ -278,11 +304,11 @@ func (a *App) commitSettingChoice(id views.SettingID, value string) {
 		return
 	}
 	if locked {
-		a.setStatus(i18n.VIPRequired.Get(a.lang), true)
+		a.showVIPRequired()
 		return
 	}
 	a.uploadSettings(a.applySetting(id, value))
-	if !requiresVIP {
+	if !requiresVIP && id != views.SetComposeKeys {
 		a.setStatus(i18n.SetSaved.Get(a.lang), false)
 	}
 }
@@ -294,6 +320,10 @@ func (a *App) commitSettingChoice(id views.SettingID, value string) {
 // It returns the account settings to upload, or nil for a setting that stays on
 // this machine (spec user-settings-sync / 账号设置的范围).
 func (a *App) applySetting(id views.SettingID, v string) protocol.Settings {
+	if id == views.SetComposeKeys {
+		a.setComposeKeyMode(v)
+		return nil
+	}
 	if id == views.SetRemember {
 		if (v == "on") != a.cfg.Remember() {
 			a.toggleRememberSession()
@@ -349,7 +379,7 @@ func (a *App) previewLayout() (views.Layout, theme.Tokens, i18n.Lang) {
 		return lay, tk, lang
 	}
 	v := vals[n.Choice]
-	if a.vipLocked(settingKey(item.ID), v) {
+	if item.ID != views.SetTheme && a.vipLocked(settingKey(item.ID), v) {
 		return lay, tk, lang
 	}
 	switch item.ID {

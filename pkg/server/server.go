@@ -489,6 +489,7 @@ func (s *Server) handleHello(ctx context.Context, c *Conn, f protocol.Frame) {
 		Server:        version.ClientTag("link-chat"),
 		ChannelUpdate: true,
 		VIPMembership: true,
+		CaretEffects:  true,
 	})
 	c.enqueueMust(ack, err)
 }
@@ -626,6 +627,8 @@ func (s *Server) dispatch(ctx context.Context, c *Conn, id string, p protocol.Re
 		s.opVIPGet(c, id)
 	case protocol.OpVIPRedeem:
 		s.opVIPRedeem(c, id, p)
+	case protocol.OpCaretTrial:
+		s.opCaretTrial(c, id, p)
 
 	case protocol.OpFriendRequest:
 		s.opFriendRequest(c, id, p)

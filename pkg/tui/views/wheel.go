@@ -276,7 +276,9 @@ func planFan(labels []string, sel int, anchor, c widget.Rect, sideways, shallow 
 		}
 		// Out along sy, then up or down to the selection's row if the fan had to
 		// move, then on to one cell short of the label.
-		bend := sx + out
+		// In a two-column layout the divider is one cell past the sidebar.
+		// Cross it horizontally before turning so the two vertical lines stay apart.
+		bend := sx + 3*out
 		end := sx + out*(reach-2)
 		x := sx
 		if sy != cy {

@@ -16,7 +16,8 @@ import (
 // the middle; closing runs it backwards (spec tui-settings / 选择模式).
 
 type choiceFan struct {
-	opened time.Time
+	opened       time.Time
+	previewStart time.Time
 	// closing is the fan as it was when the choice mode ended, drawn while its
 	// closing animation runs.
 	closing *choiceFanShot
@@ -29,6 +30,7 @@ type choiceFan struct {
 // noteChoiceMove starts the roll when the choice jumped from one end of the
 // candidates to the other, as the quick wheel does.
 func (a *App) noteChoiceMove(from, to int) {
+	a.ui.ChoiceFan.previewStart = nowTime()
 	if absDiff(from, to) > 1 {
 		a.ui.ChoiceFan.roll = startRoll(from, to, a.animated())
 	} else {
@@ -45,7 +47,10 @@ type choiceFanShot struct {
 	colors []tcell.Color
 }
 
-func (a *App) openChoiceFan() { a.ui.ChoiceFan = choiceFan{opened: nowTime()} }
+func (a *App) openChoiceFan() {
+	now := nowTime()
+	a.ui.ChoiceFan = choiceFan{opened: now, previewStart: now}
+}
 
 // closeChoiceFan is called as the choice mode ends; the candidates as they were
 // play the closing over the page.
@@ -132,8 +137,16 @@ func (a *App) renderChoiceFan(content widget.Rect) {
 	default:
 		return
 	}
+	if !d.Preview.Empty() {
+		content = fanAreaAbove(content, d.Preview.Y)
+	}
 	dir := views.FanWheel{T: a.tokens}.Render(a.scr, content, m, a.lang)
 	if a.choosing() {
 		a.ui.ChoiceFan.dir = dir
 	}
+}
+
+func fanAreaAbove(area widget.Rect, y int) widget.Rect {
+	area.H = min(area.H, max(0, y-area.Y))
+	return area
 }

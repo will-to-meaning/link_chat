@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -39,11 +40,12 @@ const noSetting = views.SetUsername
 // that opened it. Turning it puts each candidate in effect at once, unsaved, so
 // the page shows it; Enter keeps it, Esc puts the original back.
 type wheelSub struct {
-	Open     bool
-	Setting  views.SettingID
-	Sel      int
-	Original int
-	opened   time.Time
+	Open         bool
+	Setting      views.SettingID
+	Sel          int
+	Original     int
+	opened       time.Time
+	previewStart time.Time
 	// labels are the first level's labels as they were when it opened.
 	labels []string
 	// dir is the way the submenu last opened, for its keys; anchor is the
@@ -176,7 +178,8 @@ func (a *App) handleWheelKey(ctx context.Context, ev *tcell.EventKey) bool {
 // openSub opens a setting's candidates from the selected item.
 func (a *App) openSub(id views.SettingID) {
 	i := a.currentIndexOf(id)
-	a.ui.Wheel.Sub = wheelSub{Open: true, Setting: id, Sel: i, Original: i, opened: nowTime(), labels: a.wheelLabels()}
+	now := nowTime()
+	a.ui.Wheel.Sub = wheelSub{Open: true, Setting: id, Sel: i, Original: i, opened: now, previewStart: now, labels: a.wheelLabels()}
 }
 
 // handleSubKey drives an open submenu: the arrows try each candidate on the
@@ -205,6 +208,7 @@ func (a *App) handleSubKey(ev *tcell.EventKey) {
 			sub.roll = nil
 		}
 		sub.Sel = i
+		sub.previewStart = nowTime()
 		if key := settingKey(sub.Setting); key != "" {
 			a.previewSetting(key, vals[sub.Sel])
 		}
@@ -343,7 +347,9 @@ func (a *App) wheelLabels() []string {
 	out := make([]string, len(a.ui.Wheel.Items))
 	for i, it := range a.ui.Wheel.Items {
 		out[i] = it.Label.Get(a.lang)
-		if it.Setting != noSetting {
+		if it.Setting == views.SetCaretEffect {
+			out[i] += " · " + a.valueLabel(it.Setting, a.currentValue(it.Setting))
+		} else if it.Setting != noSetting {
 			out[i] += " · " + a.settingText(it.Setting)
 		}
 	}
@@ -413,6 +419,9 @@ func (a *App) renderWheel(content widget.Rect) {
 		sub, labels, since, closing = sc.sub, sc.labels, now.Sub(sc.at), true
 	} else {
 		labels = a.choiceLabels(sub.Setting)
+	}
+	if sub.Setting == views.SetCaretEffect && a.st.Focus == client.FocusInput && a.page() == client.PageConversation {
+		content = fanAreaAbove(content, w.anchor.Y)
 	}
 	// Keep the parent visible and still while the submenu has focus.
 	m.Shimmer, m.Muted, m.Since = false, true, time.Hour
@@ -550,9 +559,11 @@ var wiRedeemVIP = wheelItem{
 	Run:   func(a *App, _ context.Context) { a.openRedeem() },
 }
 
-// chatSettings are the settings that change how a conversation looks.
+// chatSettings are the settings available directly from a conversation.
 func chatSettings() []wheelItem {
 	return []wheelItem{
+		setting(views.SetComposeKeys, i18n.SetComposeKeys),
+		setting(views.SetCaretEffect, i18n.SetCaretEffect),
 		setting(views.SetBubbleWidth, i18n.SetBubbleWidth),
 		setting(views.SetDensity, i18n.SetDensity),
 		setting(views.SetTimeFormat, i18n.SetTimeFormat),
@@ -759,6 +770,9 @@ func (a *App) meRowItems() []wheelItem {
 
 func composerItems() []wheelItem {
 	return []wheelItem{
+		{Label: i18n.WheelSendMessage, Show: func(a *App) bool {
+			return ready(a) && !a.st.Muted(nowTime().UnixMilli()) && strings.TrimSpace(a.st.InputText()) != ""
+		}, Run: (*App).sendCurrent},
 		{Label: i18n.WheelLatest, Show: func(a *App) bool { return a.ui.Scroll > 0 || a.st.PendingNewMessage }, Run: func(a *App, _ context.Context) {
 			a.ui.Scroll = 0
 			a.st.PendingNewMessage = false

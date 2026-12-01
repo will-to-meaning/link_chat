@@ -176,11 +176,32 @@ func TestAppLoginCreateChannelAndSendMessage(t *testing.T) {
 		t.Fatalf("wrong channel: %q", cv.Name)
 	}
 
-	// Type and send.
+	// Plain Enter inserts a newline. Ctrl+Enter sends both lines as one message.
+	if err := scr.PostEvent(tcell.NewEventKey(tcell.KeyRight, 0, tcell.ModNone)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, "composer focus", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.st.Focus == client.FocusInput
+	})
 	a.mu.Lock()
 	a.st.RestoreInput("hello from the test")
 	a.mu.Unlock()
-	a.sendCurrent(ctx)
+	if err := scr.PostEvent(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, "Enter inserts a newline", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.st.InputText() == "hello from the test\n"
+	})
+	a.mu.Lock()
+	a.st.InsertRunes([]rune("second line"))
+	a.mu.Unlock()
+	if err := scr.PostEvent(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModCtrl)); err != nil {
+		t.Fatal(err)
+	}
 
 	waitFor(t, 15*time.Second, "message stored", func() bool {
 		a.mu.Lock()
@@ -190,7 +211,7 @@ func TestAppLoginCreateChannelAndSendMessage(t *testing.T) {
 			return false
 		}
 		for _, m := range c.Messages {
-			if m.Body == "hello from the test" {
+			if m.Body == "hello from the test\nsecond line" {
 				if m.ClientMsgID == "" {
 					t.Error("sent message has no client ID for retry")
 				}
@@ -209,12 +230,41 @@ func TestAppLoginCreateChannelAndSendMessage(t *testing.T) {
 	// trusting the loop to have drawn one since the message landed.
 	renderSettled(t, a)
 	screen := screenText(scr)
-	if !strings.Contains(screen, "hello from the test") {
+	if !strings.Contains(screen, "hello from the test") || !strings.Contains(screen, "second line") {
 		t.Fatalf("message not rendered:\n%s", screen)
 	}
 	if !strings.Contains(screen, "general") {
 		t.Fatalf("channel name not rendered:\n%s", screen)
 	}
+
+	a.setComposeKeyMode(composeEnterSend)
+	a.mu.Lock()
+	a.st.RestoreInput("alternate")
+	a.mu.Unlock()
+	if err := scr.PostEvent(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModCtrl)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, "Ctrl+Enter inserts a newline in alternate mode", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.st.InputText() == "alternate\n"
+	})
+	a.mu.Lock()
+	a.st.InsertRunes([]rune("second line"))
+	a.mu.Unlock()
+	if err := scr.PostEvent(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, "Enter sends the multiline draft in alternate mode", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for _, message := range a.st.Active().Messages {
+			if message.Body == "alternate\nsecond line" {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // A second client must see the first client's message arrive live.

@@ -8,7 +8,7 @@ import (
 
 // Entries are applied in order. user_version is the number of migrations
 // committed, including the first migration from an unversioned database.
-var sqliteMigrations = []func(*sql.Tx) error{bootstrapSchema, addSimulationAccounts, indexMembersByUser, addVIP}
+var sqliteMigrations = []func(*sql.Tx) error{bootstrapSchema, addSimulationAccounts, indexMembersByUser, addVIP, addCaretTrials}
 
 func indexMembersByUser(tx *sql.Tx) error {
 	_, err := tx.Exec(`CREATE INDEX IF NOT EXISTS members_by_user ON members(user_id, conversation_id)`)

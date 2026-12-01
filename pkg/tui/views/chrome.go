@@ -116,7 +116,7 @@ func connectionChip(st *client.AppState, lang i18n.Lang, t theme.Tokens) (string
 //
 // Transient status replaces itself rather than stacking, so the bar never grows
 // a backlog of stale notices (spec tui-design-system / 状态提示条).
-func (c Chrome) StatusBar(s tcell.Screen, st *client.AppState, lang i18n.Lang, w, h int) {
+func (c Chrome) StatusBar(s tcell.Screen, st *client.AppState, lang i18n.Lang, w, h int, tip string) {
 	if h < 2 {
 		return
 	}
@@ -140,6 +140,21 @@ func (c Chrome) StatusBar(s tcell.Screen, st *client.AppState, lang i18n.Lang, w
 			legend = layout.Truncate(legend, avail)
 		}
 		bar.TextRight(0, legend, c.T.Faint())
+		if tip != "" {
+			separator := "  │  "
+			if !c.T.UnicodeBox {
+				separator = "  |  "
+			}
+			right := legendW + layout.StringWidth(separator)
+			labeled := i18n.ComposeTip.Get(lang) + " " + tip
+			if right+layout.StringWidth(labeled) <= avail {
+				tip = labeled
+			}
+			if tipW := layout.StringWidth(tip); right+tipW <= avail {
+				bar.Text(bar.Rect.W-right, 0, separator, c.T.Faint())
+				bar.Text(bar.Rect.W-right-tipW, 0, tip, c.T.Muted())
+			}
+		}
 	}
 }
 

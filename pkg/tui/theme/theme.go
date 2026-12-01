@@ -134,14 +134,38 @@ var Paper = Palette{
 
 var Starlight = Palette{
 	Name: "starlight",
-	Bg:   tcell.NewHexColor(0x0e1024), Surface: tcell.NewHexColor(0x181b35), SurfaceAlt: tcell.NewHexColor(0x242746),
-	Text: tcell.NewHexColor(0xeff0ff), TextMuted: tcell.NewHexColor(0xb1b6d8), TextFaint: tcell.NewHexColor(0x858caf),
-	Accent: tcell.NewHexColor(0xc4b1ff), AccentSoft: tcell.NewHexColor(0x65568d),
+	Bg:   tcell.NewHexColor(0x000000), Surface: tcell.NewHexColor(0x000000), SurfaceAlt: tcell.NewHexColor(0x000000),
+	Text: tcell.NewHexColor(0xe9f1fc), TextMuted: tcell.NewHexColor(0xaebcd0), TextFaint: tcell.NewHexColor(0x74849c),
+	Accent: tcell.NewHexColor(0xb0d8ff), AccentSoft: tcell.NewHexColor(0x486887),
 	Success: tcell.NewHexColor(0x85d8b5), Warning: tcell.NewHexColor(0xf2c986), Danger: tcell.NewHexColor(0xff93aa),
-	Border: tcell.NewHexColor(0x464b73), BorderSoft: tcell.NewHexColor(0x2c3155),
-	SelectedBg: tcell.NewHexColor(0x373160), SelectedFg: tcell.NewHexColor(0xf5efff),
-	BubbleSelf: tcell.NewHexColor(0xc4b1ff), BubbleOther: tcell.NewHexColor(0x8ad4f5),
-	Input: tcell.NewHexColor(0x13152e), InputFocus: tcell.NewHexColor(0x2b2d50),
+	Border: tcell.NewHexColor(0x2f455d), BorderSoft: tcell.NewHexColor(0x202f42),
+	SelectedBg: tcell.NewHexColor(0x252525), SelectedFg: tcell.NewHexColor(0xf0f7ff),
+	BubbleSelf: tcell.NewHexColor(0x8ebce5), BubbleOther: tcell.NewHexColor(0x9acbbb),
+	Input: tcell.NewHexColor(0x141414), InputFocus: tcell.NewHexColor(0x202020),
+}
+
+var Tech = Palette{
+	Name: "tech",
+	Bg:   tcell.NewHexColor(0x0a1116), Surface: tcell.NewHexColor(0x101b22), SurfaceAlt: tcell.NewHexColor(0x172830),
+	Text: tcell.NewHexColor(0xe2eff3), TextMuted: tcell.NewHexColor(0x9ab2bd), TextFaint: tcell.NewHexColor(0x627d8a),
+	Accent: tcell.NewHexColor(0x74edfa), AccentSoft: tcell.NewHexColor(0x38818e),
+	Success: tcell.NewHexColor(0x87dcb5), Warning: tcell.NewHexColor(0xe6bd83), Danger: tcell.NewHexColor(0xff8a91),
+	Border: tcell.NewHexColor(0x3c8793), BorderSoft: tcell.NewHexColor(0x234c57),
+	SelectedBg: tcell.NewHexColor(0x183440), SelectedFg: tcell.NewHexColor(0xeffcff),
+	BubbleSelf: tcell.NewHexColor(0x62c9dd), BubbleOther: tcell.NewHexColor(0x8ca9b9),
+	Input: tcell.NewHexColor(0x0e1b22), InputFocus: tcell.NewHexColor(0x1c3945),
+}
+
+var Rain = Palette{
+	Name: "rain",
+	Bg:   tcell.NewHexColor(0x0c1216), Surface: tcell.NewHexColor(0x131c21), SurfaceAlt: tcell.NewHexColor(0x1a272e),
+	Text: tcell.NewHexColor(0xe8eff2), TextMuted: tcell.NewHexColor(0xa6b6bd), TextFaint: tcell.NewHexColor(0x6c808a),
+	Accent: tcell.NewHexColor(0xa7d6e7), AccentSoft: tcell.NewHexColor(0x4d7180),
+	Success: tcell.NewHexColor(0x88ceb5), Warning: tcell.NewHexColor(0xd9bb86), Danger: tcell.NewHexColor(0xf18c91),
+	Border: tcell.NewHexColor(0x35505c), BorderSoft: tcell.NewHexColor(0x243741),
+	SelectedBg: tcell.NewHexColor(0x203540), SelectedFg: tcell.NewHexColor(0xf2f9fc),
+	BubbleSelf: tcell.NewHexColor(0x88c3d8), BubbleOther: tcell.NewHexColor(0x94b9ad),
+	Input: tcell.NewHexColor(0x111b21), InputFocus: tcell.NewHexColor(0x233c47),
 }
 
 // Registry maps a config name to its palette.
@@ -149,6 +173,8 @@ var Registry = map[string]Palette{
 	"ink":       Ink,
 	"paper":     Paper,
 	"starlight": Starlight,
+	"tech":      Tech,
+	"rain":      Rain,
 }
 
 // DefaultName is used when the configured theme is missing or unknown.

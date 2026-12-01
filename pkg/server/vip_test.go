@@ -133,6 +133,9 @@ func TestVIPAdminAndSettingsAuthorization(t *testing.T) {
 	c.callOK(protocol.OpSettingsPut, protocol.SettingsPutReq{Settings: protocol.Settings{"language": "zh"}}, nil)
 	settings := protocol.SettingsPutReq{Settings: protocol.Settings{"theme": "starlight", "language": "en"}}
 	c.callErr(protocol.OpSettingsPut, settings, protocol.CodeVIPRequired)
+	for _, name := range []string{"tech", "rain"} {
+		c.callErr(protocol.OpSettingsPut, protocol.SettingsPutReq{Settings: protocol.Settings{"theme": name}}, protocol.CodeVIPRequired)
+	}
 	var current protocol.SettingsGetRes
 	c.callOK(protocol.OpSettingsGet, nil, &current)
 	if current.Settings["theme"] != "ink" || current.Settings["language"] != "zh" {
@@ -145,7 +148,8 @@ func TestVIPAdminAndSettingsAuthorization(t *testing.T) {
 		"self_text": "orange", "other_text": "blue",
 	}}, protocol.CodeVIPRequired)
 	c.callOK(protocol.OpSettingsGet, nil, &current)
-	if current.Settings["self_text"] != "white" || current.Settings["other_text"] != "red" || current.Settings["self_border"] != "violet" {
+	if current.Settings["theme"] != "ink" || current.Settings["self_text"] != "white" ||
+		current.Settings["other_text"] != "red" || current.Settings["self_border"] != "violet" {
 		t.Fatalf("free palette or atomic color settings failed: %+v", current)
 	}
 	for range 2 {
@@ -158,6 +162,12 @@ func TestVIPAdminAndSettingsAuthorization(t *testing.T) {
 		t.Fatalf("grant audit %+v: %v", entries, err)
 	}
 	var saved protocol.SettingsRes
+	for _, name := range []string{"tech", "rain"} {
+		c.callOK(protocol.OpSettingsPut, protocol.SettingsPutReq{Settings: protocol.Settings{"theme": name}}, &saved)
+		if saved.Settings["theme"] != name {
+			t.Fatalf("VIP could not save %s: %+v", name, saved.Settings)
+		}
+	}
 	settings.Settings["self_text"], settings.Settings["other_text"] = "orange", "violet"
 	c.callOK(protocol.OpSettingsPut, settings, &saved)
 	if saved.Settings["theme"] != "starlight" || saved.Settings["self_text"] != "orange" || saved.Settings["other_text"] != "violet" {

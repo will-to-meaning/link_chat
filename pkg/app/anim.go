@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"link-chat/pkg/client"
+	"link-chat/pkg/protocol"
 	"link-chat/pkg/tui/anim"
 	"link-chat/pkg/tui/theme"
 	"link-chat/pkg/tui/views"
@@ -40,10 +41,11 @@ type animation struct {
 	// conversation's extent and the flying name all derive from it, so they cannot
 	// drift apart (design.md decision 1).
 	fold anim.Slide
-	// shimmerStart is when the composer's hint sweep began its first pass. It is
-	// reset whenever the composer regains focus, so the sweep always starts from
-	// the left edge instead of mid-pass.
-	shimmerStart time.Time
+	// shimmerStart is the composer animation clock. It resets when the composer
+	// regains focus or the overwrite caret needs to start its blink visibly.
+	shimmerStart  time.Time
+	lastCaretKey  time.Time
+	caretStrength float64
 	// buttonStart is when the sign-in button sweep began. It is reset whenever the
 	// button gains focus, so the band always enters from the left.
 	buttonStart    time.Time
@@ -136,6 +138,18 @@ func (a *App) frameDelay(now time.Time) (time.Duration, bool) {
 	}
 	if a.onStage() {
 		return stageFrameInterval, true
+	}
+	if a.st.Focus == client.FocusInput && a.page() == client.PageConversation &&
+		a.ui.Dialog == views.DialogNone && !a.st.Muted(now.UnixMilli()) &&
+		len(a.st.Input) > 0 && a.st.InputCursor == len(a.st.Input) &&
+		protocol.IsVIPCaretEffect(a.effectiveCaretEffect(now)) {
+		return views.CaretEffectFrameInterval, true
+	}
+	if a.ui.Dialog == views.DialogNone && (a.tokens.Name == "starlight" || a.tokens.Name == "tech") {
+		return views.ThemeDetailInterval, true
+	}
+	if a.ui.Dialog == views.DialogNone && a.tokens.Name == "rain" {
+		return views.RainFrameInterval, true
 	}
 	return 0, false
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 
 	"link-chat/pkg/i18n"
+	"link-chat/pkg/protocol"
 	"link-chat/pkg/tui/theme"
 	"link-chat/pkg/tui/widget"
 )
@@ -18,7 +19,7 @@ func testValues(id SettingID) string {
 	return map[SettingID]string{
 		SetUsername: "alice", SetServerAddr: "ws://x/ws", SetCredStore: "系统凭据库",
 		SetRemember: "开启", SetTheme: "墨（深色）", SetMotion: "开启",
-		SetBubbleWidth: "70%", SetDensity: "舒适", SetTimeFormat: "24 小时", SetLanguage: "中文",
+		SetBubbleWidth: "70%", SetDensity: "舒适", SetTimeFormat: "24 小时", SetComposeKeys: "Ctrl+Enter 发送", SetLanguage: "中文",
 	}[id]
 }
 
@@ -167,15 +168,16 @@ func TestEnteringTheChoiceModeMovesNothing(t *testing.T) {
 
 // The preview is the real transcript drawing: same items, same cells.
 func TestPreviewDrawsWhatTheTranscriptWould(t *testing.T) {
-	pr := widget.Rect{X: 2, Y: 2, W: 50, H: PreviewHeight(50, DefaultLayout, i18n.ZH)}
+	const width = 50
+	cv := previewConversation(i18n.ZH)
+	items := LayoutMessagesWith(cv.Messages, width-4, previewMe, cv.Messages[1].CreatedAt, i18n.ZH, DefaultLayout)
+	pr := widget.Rect{X: 2, Y: 2, W: width, H: TotalHeight(items) + 4}
 	s := newScreen(t, 60, 20)
-	MiniPreview{T: toks()}.Render(s, pr, DefaultLayout, i18n.ZH)
+	MiniPreview{T: toks()}.Render(s, pr, DefaultLayout, i18n.ZH, CaretEffectModel{}, false)
 	s.Show()
 
-	inner := widget.Rect{X: pr.X + 2, Y: pr.Y + 1, W: pr.W - 4, H: pr.H - 2}
+	inner := widget.Rect{X: pr.X + 2, Y: pr.Y + 1, W: pr.W - 4, H: pr.H - 4}
 	ref := newScreen(t, 60, 20)
-	cv := previewConversation(i18n.ZH)
-	items := LayoutMessagesWith(cv.Messages, inner.W, previewMe, cv.Messages[1].CreatedAt, i18n.ZH, DefaultLayout)
 	if TotalHeight(items) > inner.H {
 		t.Fatalf("the sample conversation (%d rows) does not fit the preview (%d)", TotalHeight(items), inner.H)
 	}
@@ -193,7 +195,7 @@ func TestPreviewDrawsWhatTheTranscriptWould(t *testing.T) {
 	}
 	// It contains the parts it promises.
 	text := screenString(s)
-	for _, w := range []string{"预览", "carol", "20:26"} {
+	for _, w := range []string{"预览", "carol", "20:26", i18n.CaretSample.Get(i18n.ZH)} {
 		if !strings.Contains(text, w) {
 			t.Errorf("the preview has no %q:\n%s", w, text)
 		}
@@ -241,19 +243,18 @@ func TestNoPreviewForCategoriesThatDoNotChangeChat(t *testing.T) {
 	_ = fmt.Sprint()
 }
 
-// realChoices has the chat settings' real number of candidates (3, 2, 2), which
-// decides how much room the list keeps for a wheel.
+// realChoices gives the chat settings the number of candidates they offer.
 func realChoices(id SettingID) []string {
 	if id == SetBubbleWidth {
 		return []string{"60%", "70%", "80%"}
 	}
+	if id == SetCaretEffect {
+		return protocol.SettingChoices(protocol.CaretEffectKey)
+	}
 	return []string{"x", "y"}
 }
 
-// On a short page the preview shrinks to what is left and shows the end of the
-// sample — still the other person's bubble, a time line and the reply — and below
-// that it is left out rather than cut. With two rows kept above the list and
-// three below it for the wheel, the chat preview first fits at 80x27.
+// A short page keeps the preview input and the latest part of the sample.
 func TestPreviewShrinksOnAShortPageAndThenGoes(t *testing.T) {
 	render := func(h int) string {
 		s := newScreen(t, 80, h)
@@ -265,22 +266,19 @@ func TestPreviewShrinksOnAShortPageAndThenGoes(t *testing.T) {
 		s.Show()
 		return screenString(s)
 	}
-	text := render(27)
-	for _, w := range []string{"预览", "长一点的话", "20:26", "看起来不错"} {
+	text := render(28)
+	for _, w := range []string{"预览", "20:26", "看起来不错", i18n.CaretSample.Get(i18n.ZH)} {
 		if !strings.Contains(text, w) {
-			t.Fatalf("at 80x27 the chat preview has no %q:\n%s", w, text)
+			t.Fatalf("at 80x28 the chat preview has no %q:\n%s", w, text)
 		}
 	}
-	if strings.Count(text, "└") < 3 {
-		t.Fatalf("a bubble or the box is cut off:\n%s", text)
+	short := render(20)
+	if !strings.Contains(short, "预览") || !strings.Contains(short, i18n.CaretSample.Get(i18n.ZH)) {
+		t.Fatalf("at 80x20 the compact preview is missing:\n%s", short)
 	}
-	short := render(26)
-	if strings.Contains(short, "预览") {
-		t.Fatalf("at 80x26 a preview is squeezed in:\n%s", short)
-	}
-	for _, w := range []string{"气泡最大宽度", "消息密度", "时间格式"} {
+	for _, w := range []string{"气泡最大宽度", "消息密度", "时间格式", "聊天回车键", "光标尾部动效"} {
 		if !strings.Contains(short, w) {
-			t.Fatalf("at 80x26 the item %q is lost", w)
+			t.Fatalf("at 80x20 the item %q is lost", w)
 		}
 	}
 }
@@ -312,13 +310,14 @@ func previewBox(t *testing.T, s tcell.SimulationScreen) (left, top, right, botto
 	return left, top, right, bottom, true
 }
 
-// The preview is centred in the space left of the right column: equal margins
-// left and right, and above and below, within a cell.
-func TestPreviewIsCentredInTheSpaceLeft(t *testing.T) {
+// Every category with a preview shares the right column's bottom frame.
+func TestPreviewIsCenteredHorizontallyAndAnchoredToBottom(t *testing.T) {
 	cat := catIndex(t, "聊天")
 	for _, nav := range []SettingsNav{
 		{Cat: cat},
 		{Cat: cat, Level: LevelChoose, Item: 0, Choice: 1, Original: 1},
+		{Cat: catIndex(t, "外观")},
+		{Cat: catIndex(t, "消息样式")},
 	} {
 		s := renderSettings(t, toks(), nav, DefaultLayout)
 		l, top, r, b, ok := previewBox(t, s)
@@ -331,12 +330,9 @@ func TestPreviewIsCentredInTheSpaceLeft(t *testing.T) {
 		if d := (l - colL) - (colR - r); d < -1 || d > 1 {
 			t.Errorf("level %v: %d cells left of the preview, %d right", nav.Level, l-colL, colR-r)
 		}
-		// Vertically: the space under the list and the clear space a wheel on its
-		// last item keeps, down to the page's end — the same in both modes.
-		areaTop := rightTop + ItemsRow + len(Categories()[cat].Items) + wheelClear
 		areaBottom := settingsRect.Y + settingsRect.H - 1
-		if d := (top - areaTop) - (areaBottom - b); d < -1 || d > 1 {
-			t.Errorf("level %v: %d rows above the preview, %d below", nav.Level, top-areaTop, areaBottom-b)
+		if areaBottom-b != 1 || b-top+1 != previewMaxH {
+			t.Errorf("category %v level %v: expected a fixed frame one row above the bottom, got rows %d through %d", nav.Cat, nav.Level, top, b)
 		}
 	}
 }
@@ -352,7 +348,7 @@ func TestPreviewStaysWhileChoosing(t *testing.T) {
 	}
 }
 
-// The message style category has six items; its preview first fits at 80x30.
+// The longest category still leaves space for the shared preview.
 func TestMessageStylePreviewFitsAt30Rows(t *testing.T) {
 	render := func(h int) string {
 		s := newScreen(t, 80, h)
@@ -367,8 +363,8 @@ func TestMessageStylePreviewFitsAt30Rows(t *testing.T) {
 	if !strings.Contains(render(30), "预览") {
 		t.Fatal("at 80x30 the message style category has no preview")
 	}
-	if strings.Contains(render(29), "预览") {
-		t.Fatal("at 80x29 a preview is squeezed in")
+	if strings.Contains(render(14), "预览") {
+		t.Fatal("the message style preview should leave room for the settings")
 	}
 }
 

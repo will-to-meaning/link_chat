@@ -18,7 +18,7 @@ func TestSettingsNotSyncedFitsTheStatusBar(t *testing.T) {
 		st.State = client.StateReady
 		st.StatusMsg, st.StatusErr = i18n.SettingsNotSynced.Get(lang), true
 		s := newScreen(t, w, 4)
-		Chrome{T: toks()}.StatusBar(s, st, lang, w, 4)
+		Chrome{T: toks()}.StatusBar(s, st, lang, w, 4, "")
 		s.Show()
 		if row := rowText(s, 3, w); !strings.Contains(row, st.StatusMsg) {
 			t.Errorf("%s: the notice is cut at width %d: %q", lang, w, row)

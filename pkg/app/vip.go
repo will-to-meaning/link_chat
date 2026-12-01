@@ -60,6 +60,7 @@ type vipState struct {
 	received      time.Time
 	revision      uint64
 	savingSetting string
+	caretTrial    caretTrialState
 }
 
 type redeemState struct {
@@ -87,6 +88,11 @@ func (a *App) vipLocked(key, value string) bool {
 	return protocol.SettingRequiresVIP(key, value) && !a.vipActive()
 }
 
+func (a *App) showVIPRequired() {
+	a.setStatus(i18n.VIPRequired.Get(a.lang), true)
+	a.statusUntil = nowTime().Add(statusLife)
+}
+
 func (a *App) resetVIPLocked() {
 	a.vip = vipState{}
 	a.fallbackVIPSettingsLocked()
@@ -98,6 +104,9 @@ func (a *App) fallbackVIPSettingsLocked() {
 	}
 	if protocol.SettingRequiresVIP("other_text", a.cfg.OtherText) {
 		a.cfg.OtherText = "default"
+	}
+	if protocol.IsVIPCaretEffect(a.cfg.CaretEffect) {
+		a.cfg.CaretEffect = protocol.CaretEffectNone
 	}
 	if protocol.SettingRequiresVIP("theme", a.st.ThemeName) {
 		a.cfg.Theme = theme.DefaultName
@@ -223,7 +232,7 @@ func (a *App) saveVIPSetting(key, value string) {
 			a.setStatus(i18n.SetSaved.Get(a.lang), false)
 		} else if err == nil && errorCode(frame) == protocol.CodeVIPRequired {
 			a.acceptVIPLocked(protocol.VIPStatus{})
-			a.setStatus(i18n.VIPRequired.Get(a.lang), true)
+			a.showVIPRequired()
 		} else {
 			a.setStatus(i18n.SettingsNotSynced.Get(a.lang), true)
 		}

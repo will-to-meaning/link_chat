@@ -249,13 +249,16 @@ var (
 	// It must be long enough for the band to read as *travelling*: the band is
 	// about 2.6 cells wide, so a seven-letter word is lit all at once and looks
 	// like a flash, not a slide. Both languages stay above ComposeHintMinCells.
-	ComposeHint     = T{"在这里输入消息…", "type in a message"}
-	SendHint        = T{"Enter 发送 · Shift+Enter 换行", "Enter send · Shift+Enter newline"}
-	InputTooLong    = T{"内容超出长度限制", "message too long"}
-	SendFailed      = T{"发送失败", "send failed"}
-	RetryHint       = T{"按 Ctrl+R 重试", "Ctrl+R retries"}
-	ReadOnlyOffline = T{"离线中，草稿已保留", "offline — draft kept"}
-	ScrollHint      = T{"Alt+↑↓ 滚动历史", "Alt+↑↓ scroll"}
+	ComposeHint           = T{"在这里输入消息…", "type in a message"}
+	ComposeCtrlEnterSends = T{"Enter 换行 · Ctrl+Enter 发送", "Enter newline · Ctrl+Enter send"}
+	ComposeEnterSends     = T{"Enter 发送 · Ctrl+Enter 换行", "Enter send · Ctrl+Enter newline"}
+	ComposeTip            = T{"提示", "Tip"}
+	ComposeKeysSaveFailed = T{"无法保存聊天回车键设置", "Could not save the chat Enter key setting"}
+	InputTooLong          = T{"内容超出长度限制", "message too long"}
+	SendFailed            = T{"发送失败", "send failed"}
+	RetryHint             = T{"按 Ctrl+R 重试", "Ctrl+R retries"}
+	ReadOnlyOffline       = T{"离线中，草稿已保留", "offline — draft kept"}
+	ScrollHint            = T{"Alt+↑↓ 滚动历史", "Alt+↑↓ scroll"}
 )
 
 // ComposeHintMinCells is the shortest the composer hint may be, in terminal cells.
@@ -269,24 +272,25 @@ const ComposeHintMinCells = 14
 // is the main surface, and a letter that sometimes types and sometimes opens a
 // dialog is a defect, not a shortcut.
 var (
-	KeyPrefix      = T{"Alt+", "Alt+"}
-	KeyHelp        = T{"Alt+H 帮助", "Alt+H help"}
-	KeyQuit        = T{"Alt+Q 退出", "Alt+Q quit"}
-	KeyNew         = T{"Alt+N 新频道", "Alt+N channel"}
-	KeyDM          = T{"Alt+O 私聊", "Alt+O dm"}
-	KeySettings    = T{"Alt+S 设置", "Alt+S settings"}
-	KeySwitch      = T{"Tab 切换区域", "Tab switch pane"}
-	KeyWheel       = T{"%s 打开快捷转盘", "%s quick wheel"}
-	KeyFilter      = T{"Alt+F 筛选", "Alt+F filter"}
-	KeyBack        = T{"Esc 返回", "Esc back"}
-	KeySettingsNav = T{"↑↓ 选择 · ← → 切换层级 · Esc 返回", "↑↓ choose · ← → levels · Esc back"}
-	KeyPageBack    = T{"← 或 Esc 返回列表", "← or Esc back to the list"}
-	KeyNewPage     = T{"Enter 确定 · Esc 返回列表", "Enter to confirm · Esc back to the list"}
-	KeyMomentsNav  = T{"←→ 切换 · ↑↓ 选择 · Esc 返回列表", "←→ switch · ↑↓ select · Esc back to the list"}
-	KeyHelpScroll  = T{"↑↓ PgUp PgDn 滚动 · ← 或 Esc 返回「我」", "↑↓ PgUp PgDn scroll · ← or Esc back to Me"}
-	KeyMotion      = T{"Alt+M 动效", "Alt+M motion"}
-	KeyLang        = T{"Alt+T 语言", "Alt+T language"}
-	KeySend        = T{"Enter 发送", "Enter send"}
+	KeyPrefix        = T{"Alt+", "Alt+"}
+	KeyHelp          = T{"Alt+H 帮助", "Alt+H help"}
+	KeyQuit          = T{"Alt+Q 退出", "Alt+Q quit"}
+	KeyNew           = T{"Alt+N 新频道", "Alt+N channel"}
+	KeyDM            = T{"Alt+O 私聊", "Alt+O dm"}
+	KeySettings      = T{"Alt+S 设置", "Alt+S settings"}
+	KeySwitch        = T{"Tab 切换区域", "Tab switch pane"}
+	KeyWheel         = T{"%s 打开快捷转盘", "%s quick wheel"}
+	KeyFilter        = T{"Alt+F 筛选", "Alt+F filter"}
+	KeyBack          = T{"Esc 返回", "Esc back"}
+	KeySettingsNav   = T{"↑↓ 选择 · ← → 切换层级 · Esc 返回", "↑↓ choose · ← → levels · Esc back"}
+	KeyPageBack      = T{"← 或 Esc 返回列表", "← or Esc back to the list"}
+	KeyNewPage       = T{"Enter 确定 · Esc 返回列表", "Enter to confirm · Esc back to the list"}
+	KeyMomentsNav    = T{"←→ 切换 · ↑↓ 选择 · Esc 返回列表", "←→ switch · ↑↓ select · Esc back to the list"}
+	KeyHelpScroll    = T{"↑↓ PgUp PgDn 滚动 · ← 或 Esc 返回「我」", "↑↓ PgUp PgDn scroll · ← or Esc back to Me"}
+	KeyMotion        = T{"Alt+M 动效", "Alt+M motion"}
+	KeyLang          = T{"Alt+T 语言", "Alt+T language"}
+	KeySend          = T{"Enter 发送", "Enter send"}
+	KeyCtrlEnterSend = T{"Ctrl+Enter 发送", "Ctrl+Enter send"}
 )
 
 // --- settings ---
@@ -302,6 +306,7 @@ var (
 	SetBubbleWidth    = T{"气泡最大宽度", "Bubble width"}
 	SetDensity        = T{"消息密度", "Density"}
 	SetTimeFormat     = T{"时间格式", "Time format"}
+	SetComposeKeys    = T{"聊天回车键", "Chat Enter keys"}
 	SetMsgStyle       = T{"消息样式", "Messages"}
 	SetMsgBorder      = T{"消息边框", "Border"}
 	SetMsgTime        = T{"消息时间", "Message time"}
@@ -438,13 +443,14 @@ var HelpFriendsRows = []HelpRow{
 }
 
 var HelpComposeRows = []HelpRow{
-	{"Enter", T{"发送消息", "send"}},
+	{"Enter / Ctrl+Enter", T{"默认换行 / 发送，可在聊天快捷转盘交换", "newline / send by default, swap in the quick wheel"}},
 	{"Shift+Enter", T{"插入换行", "insert newline"}},
+	{"F1", T{"快捷转盘可直接发送消息", "send from the quick wheel"}},
 	{"← →", T{"移动光标", "move caret"}},
 	{"Ctrl+W", T{"删除前一个词", "delete previous word"}},
 	{"Ctrl+U", T{"清空输入", "clear input"}},
 	{"Home/End", T{"行首 / 行尾", "line start / end"}},
-	{"↑ ↓", T{"输入为空时翻阅历史", "scroll history when empty"}},
+	{"↑ ↓", T{"移动到相邻输入行；输入为空时翻阅历史", "move between draft lines, or scroll history when empty"}},
 }
 
 // --- errors ---
@@ -700,6 +706,7 @@ var (
 	WheelNewChannel    = T{"新建频道", "New channel"}
 	WheelFilter        = T{"筛选", "Filter"}
 	WheelLatest        = T{"跳到最新", "Jump to latest"}
+	WheelSendMessage   = T{"发送消息", "Send message"}
 	WheelFriends       = T{"好友", "Friends"}
 	WheelMoments       = T{"发现", "Discover"}
 	WheelSettings      = T{"设置", "Settings"}

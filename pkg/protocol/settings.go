@@ -53,7 +53,7 @@ var WheelKeys = []string{"f1", "ctrl_space", "ctrl_g", "ctrl_k", "ctrl_o"}
 
 // SettingSpecs lists every account setting, in display order.
 var SettingSpecs = []SettingSpec{
-	{Key: "theme", Default: "ink", Choices: []string{"ink", "paper", "starlight"}, VIPChoices: []string{"starlight"}},
+	{Key: "theme", Default: "ink", Choices: []string{"ink", "paper", "starlight", "tech", "rain"}, VIPChoices: []string{"starlight", "tech", "rain"}},
 	{Key: "motion", Default: "on", Choices: []string{"on", "off"}},
 	{Key: "language", Default: "zh", Choices: []string{"zh", "en"}},
 	{Key: "bubble_width", Default: "70", Choices: []string{"60", "70", "80"}},
@@ -69,6 +69,7 @@ var SettingSpecs = []SettingSpec{
 	{Key: "plaza", Default: "off", Choices: []string{"on", "off"}},
 	// wheel_key is the key that opens and closes the quick wheel.
 	{Key: "wheel_key", Default: "f1", Choices: WheelKeys},
+	{Key: CaretEffectKey, Default: CaretEffectNone, Choices: append([]string{CaretEffectNone}, caretVIPChoices...), VIPChoices: caretVIPChoices},
 }
 
 func specFor(key string) (SettingSpec, bool) {

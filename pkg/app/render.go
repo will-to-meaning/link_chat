@@ -9,6 +9,7 @@ import (
 	"link-chat/pkg/i18n"
 	"link-chat/pkg/protocol"
 	"link-chat/pkg/tui/layout"
+	"link-chat/pkg/tui/theme"
 	"link-chat/pkg/tui/views"
 	"link-chat/pkg/tui/widget"
 	"link-chat/pkg/version"
@@ -19,6 +20,7 @@ func (a *App) render() bool {
 	if a.ui.Quitting {
 		return true
 	}
+	a.scr.HideCursor()
 	w, h := a.scr.Size()
 	if w < 10 || h < 6 {
 		// Below this there is nothing meaningful to draw; show the minimum the
@@ -40,6 +42,17 @@ func (a *App) render() bool {
 		return false
 	}
 
+	// The wheel previews a palette for this frame only. VIP checks continue
+	// reading the saved account theme.
+	if sub := a.ui.Wheel.Sub; a.ui.Wheel.Open && sub.Open && sub.Setting == views.SetTheme {
+		choices := a.choiceValues(views.SetTheme)
+		if sub.Sel >= 0 && sub.Sel < len(choices) {
+			saved := a.tokens
+			palette, _ := theme.Resolve(choices[sub.Sel])
+			a.tokens = theme.NewTokens(palette, saved.ColorCap, saved.UnicodeBox)
+			defer func() { a.tokens = saved }()
+		}
+	}
 	chrome := views.Chrome{T: a.tokens}
 	content := chrome.Frame(a.scr, a.st, a.lang, w, h)
 
@@ -52,10 +65,11 @@ func (a *App) render() bool {
 	} else {
 		a.renderWide(content)
 	}
+	a.renderThemeDetails(content, compact, h, nowTime())
 
 	a.st.RightPage = a.page()
 	a.st.WheelKey = views.WheelKeyName(a.wheelKey())
-	chrome.StatusBar(a.scr, a.st, a.lang, w, h)
+	chrome.StatusBar(a.scr, a.st, a.lang, w, h, a.composeKeysTip(nowTime()))
 
 	// The quick wheel floats over the content.
 	if a.ui.Dialog == views.DialogNone {
@@ -71,6 +85,44 @@ func (a *App) render() bool {
 
 	a.scr.Show()
 	return false
+}
+
+func (a *App) renderThemeDetails(content widget.Rect, compact bool, height int, now time.Time) {
+	if a.tokens.Name != "starlight" && a.tokens.Name != "tech" && a.tokens.Name != "rain" {
+		return
+	}
+	main := content
+	fold := a.foldNow(now)
+	if !compact {
+		main = views.MainRectAt(content, fold)
+	}
+	var composer, preview widget.Rect
+	switch a.page() {
+	case client.PageConversation:
+		_, composer = views.ComposerRect(main, wrappedLineCount(a.st.InputText(), main.W-6))
+	case client.PageSettings:
+		preview = a.ui.SettingsDrawn.Preview
+	}
+	elapsed := now.Sub(a.anim.stageStart)
+	motion := a.animated()
+	views.DrawStarlight(a.scr, a.tokens, content, elapsed, motion, composer, preview)
+	views.DrawRain(a.scr, a.tokens, widget.Rect{W: content.W, H: content.Y + content.H}, elapsed, motion, composer, preview)
+	if a.tokens.Name != "tech" {
+		return
+	}
+	top, bottom := views.ChromeRuleRows(height)
+	rule := widget.Rect{X: layout.GutterX, Y: top, W: content.W - 2*layout.GutterX, H: 1}
+	views.DrawNeonLine(a.scr, a.tokens, rule, false, elapsed, motion)
+	rule.Y = bottom
+	views.DrawNeonLine(a.scr, a.tokens, rule, false, elapsed+2*time.Second, motion)
+	if x, ok := views.FoldDividerX(content, fold); !compact && ok {
+		rule := widget.Rect{X: x, Y: content.Y, W: 1, H: content.H}
+		views.DrawNeonLine(a.scr, a.tokens, rule, true, elapsed, motion)
+	}
+	if a.st.Focus == client.FocusInput && composer.H >= 4 {
+		box := widget.Rect{X: composer.X, Y: composer.Y + 1, W: composer.W, H: composer.H - 1}
+		views.DrawNeonFrame(a.scr, a.tokens, box, elapsed, motion)
+	}
 }
 
 // renderWide draws the two-column layout, at whatever stage of folding it is in.
@@ -229,6 +281,7 @@ func (a *App) renderPage(main widget.Rect, nameInFlight bool) {
 			Nav: a.ui.SettingsNav, Focused: focused,
 			Value: a.settingText, Choices: a.choiceLabels,
 			Preview: lay, PreviewT: tk, PreviewLang: lang, NameInFlight: nameInFlight,
+			CaretPreview: a.caretEffectPreview(nowTime()), CaretMotion: a.animated(),
 			Drawn: &a.ui.SettingsDrawn,
 		}, a.lang)
 	case client.PageHelp:
@@ -307,18 +360,39 @@ func (a *App) renderTranscriptAndComposer(main widget.Rect, nameInFlight bool) {
 		a.ui.Scroll = 0
 	}
 
+	now := nowTime()
+	input, cursor := a.st.Input, a.st.InputCursor
+	effect := views.CaretEffectModel{
+		Name: a.effectiveCaretEffect(now), Elapsed: now.Sub(a.anim.shimmerStart),
+		TypingAge: now.Sub(a.anim.lastCaretKey), Strength: a.anim.caretStrength, Seed: a.anim.shimmerStart.UnixNano(),
+	}
+	sub := a.ui.Wheel.Sub
+	previewCaret := sub.Open && sub.Setting == views.SetCaretEffect
+	if previewCaret {
+		effect = views.CaretEffectModel{
+			Name: a.choiceValues(sub.Setting)[sub.Sel], Elapsed: now.Sub(sub.previewStart), Seed: 1, Preview: true,
+		}
+		if len(input) == 0 {
+			input = []rune(layout.Truncate(i18n.CaretSample.Get(a.lang), max(0, compRect.W-7)))
+		}
+		cursor = len(input)
+	}
 	comp := views.Composer{T: a.tokens}
 	comp.Render(a.scr, compRect, views.ComposerModel{
-		Input:        a.st.Input,
-		Cursor:       a.st.InputCursor,
+		Input:        input,
+		Cursor:       cursor,
 		Focus:        a.st.Focus,
-		ReadOnly:     a.st.State != client.StateReady || a.st.Muted(nowTime().UnixMilli()),
+		ReadOnly:     a.st.State != client.StateReady || a.st.Muted(now.UnixMilli()),
 		ReadOnlyText: a.mutedText(),
 		Placeholder:  i18n.ComposeHint.Get(a.lang),
+		CaretMotion:  a.animated(),
+		HideCaret:    a.ui.Dialog != views.DialogNone || (a.wheelMoving(now) && !previewCaret) || a.entranceRunning(now),
+		Overwrite:    a.ui.overwriteDraft,
+		Effect:       effect,
 		Err:          a.composerError(),
 		MaxBytes:     4000,
 		Shimmer:      a.animated() && a.shimmerActive(),
-		Elapsed:      nowTime().Sub(a.anim.shimmerStart),
+		Elapsed:      now.Sub(a.anim.shimmerStart),
 		Depth:        a.animDepth(),
 	}, a.lang)
 }

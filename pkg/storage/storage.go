@@ -253,6 +253,7 @@ type Message struct {
 // that from transactions and the database's single-writer lock.
 type Storage interface {
 	VIP(userID string) (VIPStatus, error)
+	CaretTrial(userID, effect string) (CaretTrialStatus, error)
 	ActiveVIPExpiries() (map[string]int64, error)
 	ChangeVIP(userID, sourceID string, seconds int64, revoke bool, audit AuditEntry) (VIPGrant, error)
 	CreateBenefitCodes(seconds, expiresAt int64, count int, audit AuditEntry) ([]NewBenefitCode, error)

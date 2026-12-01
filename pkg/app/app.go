@@ -61,6 +61,8 @@ type Config struct {
 	BubbleWidth int    `json:"bubble_width,omitempty"` // 60, 70 or 80 (percent)
 	Density     string `json:"density,omitempty"`      // "comfortable" or "compact"
 	TimeFormat  string `json:"time_format,omitempty"`  // "24h" or "12h"
+	ComposeKeys string `json:"compose_keys,omitempty"` // "ctrl_enter_send" or "enter_send"
+	CaretEffect string `json:"caret_effect,omitempty"`
 	// Message style. Absent means shown and the theme's colours.
 	MsgBorder   string `json:"msg_border,omitempty"`   // "show" or "hide"
 	MsgTime     string `json:"msg_time,omitempty"`     // "show" or "hide"
@@ -287,7 +289,12 @@ type UIState struct {
 	// Accounts is the account list on the sign-in stage.
 	Accounts views.AccountsModel
 	// Page is what the right-hand side shows (see pages.go).
-	Page client.Page
+	Page            client.Page
+	composePasting  bool
+	composePasteCR  bool
+	overwriteDraft  bool
+	composeTipRoom  string
+	composeTipUntil time.Time
 	// SettingsNav is where the user is in the settings page; it is kept when the
 	// page is left, so coming back returns to the same category.
 	SettingsNav views.SettingsNav
@@ -635,6 +642,8 @@ func (a *App) expireStatus(now time.Time) {
 
 // Run starts networking and the input loop, and blocks until quit.
 func (a *App) Run(ctx context.Context) error {
+	a.scr.EnablePaste()
+	defer a.scr.DisablePaste()
 	a.runCtx = ctx
 	// Nothing connects at startup. The sign-in panel is showing, and anything that
 	// signs in — including resuming a saved session — waits for the user to press
@@ -683,14 +692,16 @@ func (a *App) Run(ctx context.Context) error {
 		// A conversation the cursor is resting on is settled here, and the loop
 		// wakes for the next one that falls due.
 		a.mu.Lock()
-		a.settlePending(nowTime())
+		now := nowTime()
+		a.settlePending(now)
+		delay, scheduled := a.frameDelay(now)
+		if pending, ok := a.pendingIn(now); ok && (!scheduled || pending < delay) {
+			delay, scheduled = pending, true
+		}
 		a.mu.Unlock()
 		var frame <-chan time.Time
-		if d, ok := a.frameDelay(nowTime()); ok {
-			frame = time.After(d)
-		}
-		if d, ok := a.pendingIn(nowTime()); ok && (frame == nil || d < frameInterval) {
-			frame = time.After(d)
+		if scheduled {
+			frame = time.After(delay)
 		}
 
 		select {
@@ -1022,6 +1033,7 @@ func (a *App) onAuthenticatedLocked(res protocol.AuthRes) {
 	a.st.State = client.StateReady
 	tr := a.tr.Load()
 	a.vip = vipState{supported: tr != nil && tr.SupportsVIP()}
+	a.vip.caretTrial.supported = tr != nil && tr.SupportsCaretEffects()
 	a.markDirty()
 
 	go a.refreshConversationsOn(tr)
@@ -1033,6 +1045,7 @@ func (a *App) onAuthenticatedLocked(res protocol.AuthRes) {
 		a.refreshVIP(tr)
 		a.syncSettingsOn(tr)
 	}()
+	go a.refreshCaretTrial(tr)
 	a.loadSocialAfterSignIn()
 }
 

@@ -5,7 +5,7 @@ var (
 	VIPRedeemPerks          = T{"兑换 VIP 权益", "Redeem your vip perks"}
 	VIPCenterKeys           = T{"Enter 兑换 · ↑↓ 浏览 · Esc 返回", "Enter Redeem · ↑↓ Scroll · Esc Back"}
 	VIPCurrentPerks         = T{"当前权益", "Available perks"}
-	VIPStarlightPerk        = T{"星夜主题 · 有效 VIP 可在设置或快捷转盘中启用。", "Starlight theme · Active VIP members can enable it in Settings or the quick wheel."}
+	VIPThemePerk            = T{"专属主题 · 星夜、科技和雨夜可供所有账号预览，有效 VIP 可启用。", "VIP themes · Everyone can preview Starlight, Tech, and Rain. Active VIP members can enable them."}
 	VIPMessageColorPerk     = T{"消息文字颜色 · VIP 可用全部配色。普通账号可选默认、绿、蓝、红、灰、白。", "Message text colors · VIP unlocks the full palette. Standard accounts can choose default, green, blue, red, gray, or white."}
 	VIPPlannedChannels      = T{"频道权益（待上线）", "Channel perks (planned)"}
 	VIPChannelStandard      = T{"普通账号 · 永久公开频道 1 个，永久私有频道 5 个。", "Standard · 1 permanent public channel and 5 permanent private channels."}
@@ -14,6 +14,8 @@ var (
 	VIPChannelDowngrade     = T{"VIP 失效 · 公开和私有分别保留最早创建的普通额度。超出的最新频道转为 7 天临时频道，保留公开或私有属性，且不占当天创建次数。", "When VIP ends · Keep the oldest channels up to each standard limit. The newest excess channels become temporary for 7 days, keep their visibility, and do not count toward the daily creation limit."}
 	VIPChannelRestore       = T{"重新开通 VIP · 在频道设置逐个恢复还有效的临时频道，每个频道占用对应的永久额度。", "After renewal · Restore unexpired temporary channels individually in channel settings, within the matching permanent channel limit."}
 	ThemeStarlight          = T{"星夜", "Starlight"}
+	ThemeTech               = T{"科技", "Tech"}
+	ThemeRain               = T{"雨夜", "Rain"}
 	VIPOpen                 = T{"VIP 开放", "VIP"}
 	VIPRequired             = T{"此选项需要有效的 VIP。", "This option requires an active VIP membership."}
 	VIPRedeem               = T{"兑换福利码", "Redeem a benefit code"}

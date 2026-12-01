@@ -12,6 +12,27 @@ import (
 	"link-chat/pkg/tui/widget"
 )
 
+func TestBottomSidebarFanTurnsPastTheDivider(t *testing.T) {
+	content := widget.Rect{W: 100, H: 24}
+	sidebar := SidebarRectAt(content, 0)
+	divider, _ := FoldDividerX(content, 0)
+	anchor := widget.Rect{X: sidebar.X, Y: 23, W: sidebar.W, H: 1}
+	labels := []string{"One", "Two", "Three", "Four", "Five", "Six"}
+	plan := planFan(labels, 2, anchor, content, true, false, FanRight)
+	turned := false
+	for _, cell := range plan.line {
+		if cell.r == '│' {
+			turned = true
+			if cell.x <= divider+1 {
+				t.Fatalf("the fan ascended at column %d next to divider %d", cell.x, divider)
+			}
+		}
+	}
+	if plan.dir != FanRight || !turned {
+		t.Fatal("expected a right-opening fan that turns upward from the bottom")
+	}
+}
+
 func fanScreen(t *testing.T, w, h int, m FanModel) (tcell.SimulationScreen, []string) {
 	s := newScreen(t, w, h)
 	c := widget.NewCanvas(s, toks(), widget.Rect{W: w, H: h})

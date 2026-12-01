@@ -1,9 +1,12 @@
 package views
 
 import (
+	"math"
+	"strings"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/uniseg"
 
 	"link-chat/pkg/client"
 	"link-chat/pkg/i18n"
@@ -34,6 +37,10 @@ type ComposerModel struct {
 	// muted user is told why typing does nothing.
 	ReadOnlyText string
 	Placeholder  string
+	CaretMotion  bool
+	HideCaret    bool
+	Overwrite    bool
+	Effect       CaretEffectModel
 	Err          string
 	MaxBytes     int
 
@@ -63,14 +70,6 @@ func (v Composer) Render(s tcell.Screen, r widget.Rect, m ComposerModel, lang i1
 
 	focused := m.Focus == client.FocusInput && !m.ReadOnly
 
-	// The prompt glyph carries focus: a filled caret when active, a faint dot
-	// otherwise. Cheap, unambiguous, and it does not shift any text.
-	prompt := "›"
-	promptStyle := v.T.Faint()
-	if focused {
-		promptStyle = v.T.Accented()
-	}
-
 	inner := widget.Rect{X: box.X, Y: box.Y, W: box.W, H: box.H}
 
 	if focused {
@@ -81,11 +80,19 @@ func (v Composer) Render(s tcell.Screen, r widget.Rect, m ComposerModel, lang i1
 		}
 	}
 
+	v.renderInput(s, r, inner, m, focused, lang)
+}
+
+func (v Composer) renderInput(s tcell.Screen, r, inner widget.Rect, m ComposerModel, focused bool, lang i18n.Lang) {
 	ic := widget.NewCanvas(s, v.T, inner)
 	ic.Fill(v.T.Base())
 
 	// Prompt.
-	ic.Text(0, 0, prompt, promptStyle)
+	promptStyle := v.T.Faint()
+	if focused {
+		promptStyle = v.T.Accented()
+	}
+	ic.Text(0, 0, "›", promptStyle)
 
 	textX := 2
 	textW := inner.W - textX
@@ -118,7 +125,11 @@ func (v Composer) Render(s tcell.Screen, r widget.Rect, m ComposerModel, lang i1
 	// Wrap the draft across the box. Cursor placement is computed on the same
 	// wrapped grid, so typing past the first line keeps the caret visible.
 	lines := layout.Wrap(string(m.Input), textW)
-	caretLine, caretCol := cursorPosition(lines, m.Input, m.Cursor, textW)
+	caretLine, caretCol := cursorPosition(lines, m.Input, m.Cursor)
+	if focused && m.Cursor == len(m.Input) && caretCol >= textW {
+		lines = append(lines, "")
+		caretLine, caretCol = len(lines)-1, 0
+	}
 
 	// Scroll so the caret's line is inside the box.
 	h := inner.H
@@ -130,25 +141,25 @@ func (v Composer) Render(s tcell.Screen, r widget.Rect, m ComposerModel, lang i1
 		ic.Text(textX, i-start, lines[i], v.T.Body())
 	}
 
-	// Caret: a block over the character at the cursor, or a space at end of
-	// line. Drawing it ourselves (rather than relying on the terminal cursor)
-	// keeps it visible with the display hidden and in tests.
-	if focused {
+	// Keep the caret on the leading cell of a wide character.
+	if focused && !m.HideCaret {
 		cy := caretLine - start
 		if cy >= 0 && cy < h {
-			cx := textX + caretCol
-			ch := ' '
+			caretCol = min(caretCol, textW-1)
 			col := 0
+			onText := false
 			for _, r := range lines[caretLine] {
-				if col >= caretCol {
-					ch = r
+				w := runeCells(r)
+				if col+w > caretCol {
+					caretCol = col
+					onText = true
 					break
 				}
-				col += runeCells(r)
+				col += w
 			}
-			style := v.T.Selected()
-			if cx < inner.W {
-				ic.S.SetContent(inner.X+cx, inner.Y+cy, ch, nil, style)
+			v.drawCaret(ic, textX+caretCol, cy, onText, m)
+			if m.CaretMotion && !onText && m.Cursor == len(m.Input) {
+				v.drawCaretEffect(ic, textX+caretCol+1, cy, m.Effect)
 			}
 		}
 	}
@@ -180,9 +191,39 @@ func (v Composer) Render(s tcell.Screen, r widget.Rect, m ComposerModel, lang i1
 	}
 }
 
+func (v Composer) drawCaret(c *widget.Canvas, x, y int, onText bool, m ComposerModel) {
+	x, y = c.Rect.X+x, c.Rect.Y+y
+	if m.Overwrite {
+		if !m.CaretMotion || m.Elapsed/(550*time.Millisecond)%2 == 0 {
+			r, marks, _, _ := c.S.GetContent(x, y)
+			c.S.SetContent(x, y, r, marks, v.T.Accented().Underline(true))
+		}
+		return
+	}
+	color := v.T.Accent
+	if m.CaretMotion {
+		const period = 1800 * time.Millisecond
+		phase := float64(m.Elapsed%period) / float64(period)
+		pulse := .32 * (1 - math.Cos(2*math.Pi*phase))
+		color = anim.ShimmerColor(v.T.Accent, v.T.Text, pulse, m.Depth)
+	}
+	style := v.T.Body().Foreground(color)
+	if onText {
+		// A terminal cursor can overlay a character without replacing it.
+		c.S.SetCursorStyle(tcell.CursorStyleSteadyBar, color)
+		c.S.ShowCursor(x, y)
+		return
+	}
+	bar := '▏'
+	if !v.T.UnicodeBox || uniseg.StringWidth(string(bar)) != 1 {
+		bar = '|'
+	}
+	c.S.SetContent(x, y, bar, nil, style)
+}
+
 // cursorPosition maps a rune index in the input to (line, cell) in the wrapped
 // output.
-func cursorPosition(lines []string, input []rune, cursor, width int) (int, int) {
+func cursorPosition(lines []string, input []rune, cursor int) (int, int) {
 	if len(input) == 0 {
 		return 0, 0
 	}
@@ -194,9 +235,13 @@ func cursorPosition(lines []string, input []rune, cursor, width int) (int, int) 
 	col := 0
 	for li, ln := range lines {
 		lnRunes := []rune(ln)
+		lineEnd := consumed + len(lnRunes)
 		// A line may have had a space trimmed at its end when wrapping; the
 		// rune count is still the best local estimate for caret placement.
-		if cursor <= consumed+len(lnRunes) {
+		if cursor == lineEnd && cursor < len(input) && li+1 < len(lines) && strings.HasPrefix(lines[li+1], string(input[cursor])) {
+			return li + 1, 0
+		}
+		if cursor <= lineEnd {
 			// Position inside this line.
 			col = 0
 			for i := consumed; i < cursor && i-consumed < len(lnRunes); i++ {
@@ -205,12 +250,24 @@ func cursorPosition(lines []string, input []rune, cursor, width int) (int, int) 
 			return li, col
 		}
 		consumed += len(lnRunes)
-		// Wrapping usually eats one separating space between lines.
-		if consumed < len(input) && input[consumed] == ' ' {
+		if consumed < len(input) && input[consumed] == '\n' {
 			consumed++
-			if cursor == consumed {
+		} else if li+1 < len(lines) && consumed < len(input) && input[consumed] == ' ' {
+			next := consumed
+			for next < len(input) && input[next] == ' ' {
+				next++
+			}
+			// Some spaces remain if the next line starts with indentation.
+			for _, r := range lines[li+1] {
+				if r != ' ' || next == consumed {
+					break
+				}
+				next--
+			}
+			if cursor < next {
 				return li, layout.StringWidth(ln)
 			}
+			consumed = next
 		}
 	}
 	return len(lines) - 1, col

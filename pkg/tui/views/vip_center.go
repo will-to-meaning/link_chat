@@ -46,7 +46,7 @@ func vipCenterLines(r widget.Rect, lang i18n.Lang) []vipCenterLine {
 			}
 		}
 	}
-	section(i18n.VIPCurrentPerks, i18n.VIPStarlightPerk, i18n.VIPMessageColorPerk)
+	section(i18n.VIPCurrentPerks, i18n.VIPThemePerk, i18n.VIPMessageColorPerk, i18n.VIPCaretEffectPerk)
 	lines = append(lines, vipCenterLine{})
 	section(i18n.VIPPlannedChannels, i18n.VIPChannelStandard, i18n.VIPChannelMember,
 		i18n.VIPChannelTemporary, i18n.VIPChannelDowngrade, i18n.VIPChannelRestore)

@@ -238,7 +238,7 @@ func TestAvatarReachesTheOtherSide(t *testing.T) {
 	alice.submitPrompt(actx, false)
 	alice.when(t, "dm open", func(a *App) bool { return a.st.Active() != nil && a.st.Active().Kind == protocol.KindDM })
 	alice.typeLocked(actx, "hi bob")
-	if err := alice.scr.PostEvent(specialKey(tcell.KeyEnter)); err != nil {
+	if err := alice.scr.PostEvent(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModCtrl)); err != nil {
 		t.Fatal(err)
 	}
 

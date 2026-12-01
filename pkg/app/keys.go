@@ -19,7 +19,15 @@ func (a *App) handleEvent(ctx context.Context, ev tcell.Event) {
 		a.scr.Sync()
 		return
 	case *tcell.EventKey:
+		if a.ui.composePasting {
+			a.pasteComposerKey(e)
+			return
+		}
 		a.handleKey(ctx, e)
+	case *tcell.EventPaste:
+		a.ui.composePasting = e.Start() && a.ui.Dialog == views.DialogNone && !a.ui.Wheel.Open &&
+			a.page() == client.PageConversation && a.st.Focus == client.FocusInput
+		a.ui.composePasteCR = false
 	case *tcell.EventFocus:
 		// The wheel is a momentary thing; leaving the window ends it.
 		if !e.Focused {
@@ -255,6 +263,7 @@ func (a *App) moveFocus(to client.Focus) {
 		a.selectPageRow()
 	}
 	if to == client.FocusInput && a.page() == client.PageConversation {
+		a.st.InputCursor = len(a.st.Input)
 		a.settleNow()
 	}
 	a.startFocusTransition(to)
@@ -438,15 +447,27 @@ func (a *App) handleComposerKey(ctx context.Context, ev *tcell.EventKey) {
 		return
 	}
 	switch ev.Key() {
-	case tcell.KeyEnter:
-		if ev.Modifiers()&tcell.ModShift != 0 {
+	case tcell.KeyEnter, tcell.KeyCtrlJ:
+		// Some console backends report Ctrl+Enter as Ctrl+J.
+		send := ev.Key() == tcell.KeyCtrlJ || ev.Modifiers()&tcell.ModCtrl != 0
+		if a.cfg.composeKeyMode() == composeEnterSend {
+			send = !send
+		}
+		if !send || ev.Modifiers()&tcell.ModShift != 0 {
 			a.st.InsertRunes([]rune{'\n'})
+			a.noteCaretTyping()
 			return
 		}
 		a.sendCurrent(ctx)
 		return
 	case tcell.KeyCtrlR:
 		a.sendDraft(ctx, true)
+		return
+	case tcell.KeyInsert:
+		a.ui.overwriteDraft = !a.ui.overwriteDraft
+		if a.ui.overwriteDraft && len(a.st.Input) > 0 {
+			a.anim.shimmerStart = nowTime()
+		}
 		return
 	case tcell.KeyEscape:
 		a.moveFocus(client.FocusList)
@@ -480,11 +501,15 @@ func (a *App) handleComposerKey(ctx context.Context, ev *tcell.EventKey) {
 		// between the draft's lines, which is what a multi-line box should do.
 		if len(a.st.Input) == 0 {
 			a.scrollUp(1)
+		} else {
+			a.st.MoveCursorLine(-1)
 		}
 		return
 	case tcell.KeyDown:
 		if len(a.st.Input) == 0 {
 			a.scrollDown(1)
+		} else {
+			a.st.MoveCursorLine(1)
 		}
 		return
 	case tcell.KeyPgUp:
@@ -495,7 +520,12 @@ func (a *App) handleComposerKey(ctx context.Context, ev *tcell.EventKey) {
 		return
 	case tcell.KeyRune:
 		if r := ev.Rune(); r != 0 {
-			a.st.InsertRunes([]rune{r})
+			a.noteCaretTyping()
+			if a.ui.overwriteDraft {
+				a.st.OverwriteRune(r)
+			} else {
+				a.st.InsertRunes([]rune{r})
+			}
 		}
 	}
 }

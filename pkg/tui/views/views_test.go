@@ -3,12 +3,14 @@ package views
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 
 	"link-chat/pkg/client"
 	"link-chat/pkg/i18n"
 	"link-chat/pkg/protocol"
+	"link-chat/pkg/tui/anim"
 	"link-chat/pkg/tui/layout"
 	"link-chat/pkg/tui/theme"
 	"link-chat/pkg/tui/widget"
@@ -185,6 +187,160 @@ func TestComposerShowsText(t *testing.T) {
 	}
 	if !strings.Contains(whole2, "hello there") {
 		t.Fatalf("draft missing:\n%s", whole2)
+	}
+}
+
+func TestComposerCaretStartsOnTheNewLine(t *testing.T) {
+	s := newScreen(t, 60, 7)
+	cp := Composer{T: toks()}
+	draft := []rune("first\n\n第二行")
+	cp.Render(s, widget.Rect{W: 60, H: 7}, ComposerModel{
+		Input: draft, Cursor: len([]rune("first\n\n")), Focus: client.FocusInput,
+	}, i18n.EN)
+	r, _, style, _ := s.GetContent(4, 4)
+	x, y, visible := s.GetCursor()
+	if r != '第' || style != cp.T.Body() || !visible || x != 4 || y != 4 {
+		t.Fatalf("expected a caret over the original text at the start of the third line, got %q and cursor (%d, %d, %t)", r, x, y, visible)
+	}
+}
+
+func TestComposerCaretBreathesWithoutChangingShape(t *testing.T) {
+	composer := Composer{T: toks()}
+	s := newScreen(t, 60, 7)
+	model := ComposerModel{
+		Input: []rune("chat"), Cursor: 4, Focus: client.FocusInput,
+		CaretMotion: true, Depth: anim.DepthTrue,
+	}
+	rect := widget.Rect{W: 60, H: 7}
+	col, row := 8, 2
+	composer.Render(s, rect, model, i18n.EN)
+	first, _, firstStyle, _ := s.GetContent(col, row)
+	model.Elapsed = 900 * time.Millisecond
+	composer.Render(s, rect, model, i18n.EN)
+	second, _, secondStyle, _ := s.GetContent(col, row)
+	if first == ' ' || first != second || firstStyle == secondStyle {
+		t.Fatalf("caret should change color without moving or hiding: %q / %q", first, second)
+	}
+	model.CaretMotion = false
+	composer.Render(s, rect, model, i18n.EN)
+	_, _, stillStyle, _ := s.GetContent(col, row)
+	if stillStyle != firstStyle {
+		t.Fatal("disabling motion did not restore the steady caret")
+	}
+}
+
+func TestComposerEmptyOverwriteAndCaretEffect(t *testing.T) {
+	composer := Composer{T: toks()}
+	s := newScreen(t, 60, 7)
+	rect := widget.Rect{W: 60, H: 7}
+	model := ComposerModel{Focus: client.FocusInput, Placeholder: "type in a message", CaretMotion: true, Depth: anim.DepthTrue}
+	composer.Render(s, rect, model, i18n.EN)
+	r, _, _, _ := s.GetContent(4, 2)
+	if r != 't' {
+		t.Fatalf("empty composer should lead with its hint at the text position, got %q", r)
+	}
+
+	model.Input, model.Overwrite = []rune("car"), true
+	composer.Render(s, rect, model, i18n.EN)
+	letter, _, on, _ := s.GetContent(4, 2)
+	model.Elapsed = 550 * time.Millisecond
+	composer.Render(s, rect, model, i18n.EN)
+	stillLetter, _, off, _ := s.GetContent(4, 2)
+	if letter != 'c' || stillLetter != letter || on != composer.T.Accented().Underline(true) || off != composer.T.Body() {
+		t.Fatal("overwrite underline did not blink while preserving the draft")
+	}
+
+	model.Overwrite, model.Cursor = false, 3
+	composer.Render(s, rect, model, i18n.EN)
+	if cell, _, _, _ := s.GetContent(8, 2); cell != ' ' {
+		t.Fatal("the default caret should have no tail")
+	}
+	model.Effect.Name = "meteor"
+	composer.Render(s, rect, model, i18n.EN)
+	dot, _, _, _ := s.GetContent(8, 2)
+	if dot == ' ' {
+		t.Fatal("expected the selected effect directly after the caret")
+	}
+	model.Cursor = 2
+	composer.Render(s, rect, model, i18n.EN)
+	if cell, _, _, _ := s.GetContent(8, 2); cell != ' ' {
+		t.Fatal("the effect should disappear when the caret moves inside the text")
+	}
+
+	model.Input = []rune(strings.Repeat("a", 54))
+	model.Cursor, model.Overwrite, model.Elapsed = len(model.Input), true, 0
+	composer.Render(s, rect, model, i18n.EN)
+	blank, _, underline, _ := s.GetContent(4, 3)
+	if blank != ' ' || underline != composer.T.Accented().Underline(true) {
+		t.Fatalf("draft filling the row should show an underline on the next row, got %q", blank)
+	}
+	model.Input = append(model.Input, 'b')
+	model.Overwrite = false
+	composer.Render(s, rect, model, i18n.EN)
+	x, y, visible := s.GetCursor()
+	if !visible || x != 4 || y != 3 {
+		t.Fatalf("expected insert caret at the start of the wrapped row, got (%d, %d, %t)", x, y, visible)
+	}
+}
+
+func TestCaretEffectCatalogAndTypingReaction(t *testing.T) {
+	for _, name := range protocol.SettingChoices(protocol.CaretEffectKey) {
+		seen := false
+		for step := range 64 {
+			model := CaretEffectModel{Name: name, Elapsed: time.Duration(step) * CaretEffectFrameInterval, Preview: true}
+			for _, mark := range caretEffectFrame(model, caretEffectWidth) {
+				seen = seen || mark.glyph != 0
+			}
+		}
+		if seen == (name == protocol.CaretEffectNone) {
+			t.Errorf("effect %q rendered=%v", name, seen)
+		}
+	}
+	star := CaretEffectModel{Name: "star", Elapsed: 500 * time.Millisecond, Seed: 12}
+	previous := caretEffectFrame(star, caretEffectWidth)
+	star.Elapsed += 6 * time.Second
+	if next := caretEffectFrame(star, caretEffectWidth); next == previous {
+		t.Error("star repeated its origin in the next cycle")
+	}
+	voice := CaretEffectModel{Name: "voice", Strength: .8}
+	typing := caretEffectFrame(voice, caretEffectWidth)
+	voice.TypingAge = time.Second
+	settled := caretEffectFrame(voice, caretEffectWidth)
+	if typing == settled {
+		t.Fatal("voice animation did not react to typing")
+	}
+	for _, mark := range settled {
+		if mark.glyph != '·' {
+			t.Fatalf("voice animation stayed active after typing stopped: %+v", settled)
+		}
+	}
+}
+
+func TestCaretEffectsEnterAndLeaveSmoothly(t *testing.T) {
+	const width = caretEffectWidth
+	for name, frame := range map[string]func(int64, int, int64) [width]caretLight{
+		"rain": caretRain, "ripple": caretRipple,
+	} {
+		previous := frame(0, width, 12)
+		for tick := int64(1); tick < 168; tick++ {
+			next := frame(tick, width, 12)
+			for col := range next {
+				delta := next[col].level - previous[col].level
+				if delta < -.32 || delta > .32 {
+					t.Errorf("%s jumped in brightness at tick %d, column %d: %.2f", name, tick, col, delta)
+				}
+			}
+			previous = next
+		}
+	}
+	var empty [width]caretLight
+	if caretCar(0, width) != empty || caretCar(2*width+8, width) != empty ||
+		caretCar(1, width)[0].glyph == 0 || caretCar(2*width+7, width)[width-1].glyph == 0 {
+		t.Fatal("the car should enter through the left edge and clear the right edge")
+	}
+	baseline := caretECG(0, width)
+	if caretECG(48, width) != baseline || caretECG(14, width) == baseline {
+		t.Fatal("the ECG should sweep a pulse between matching baselines")
 	}
 }
 

@@ -28,20 +28,21 @@ func (c Config) accountSettings() protocol.Settings {
 		bw = strconv.Itoa(c.BubbleWidth)
 	}
 	return protocol.Settings{
-		"theme":        c.Theme,
-		"motion":       motion,
-		"language":     c.Language,
-		"bubble_width": bw,
-		"density":      c.Density,
-		"time_format":  c.TimeFormat,
-		"msg_border":   c.MsgBorder,
-		"msg_time":     c.MsgTime,
-		"self_text":    c.SelfText,
-		"other_text":   c.OtherText,
-		"self_border":  c.SelfBorder,
-		"other_border": c.OtherBorder,
-		"plaza":        c.Plaza,
-		"wheel_key":    c.WheelKey,
+		"theme":                 c.Theme,
+		"motion":                motion,
+		"language":              c.Language,
+		"bubble_width":          bw,
+		"density":               c.Density,
+		"time_format":           c.TimeFormat,
+		"msg_border":            c.MsgBorder,
+		"msg_time":              c.MsgTime,
+		"self_text":             c.SelfText,
+		"other_text":            c.OtherText,
+		"self_border":           c.SelfBorder,
+		"other_border":          c.OtherBorder,
+		"plaza":                 c.Plaza,
+		"wheel_key":             c.WheelKey,
+		protocol.CaretEffectKey: c.CaretEffect,
 	}.Normalize()
 }
 
@@ -62,6 +63,7 @@ func (c *Config) setAccountSettings(s protocol.Settings) {
 	c.OtherBorder = n["other_border"]
 	c.Plaza = n["plaza"]
 	c.WheelKey = n["wheel_key"]
+	c.CaretEffect = n[protocol.CaretEffectKey]
 }
 
 // cacheAccountSettings stores the settings in effect as name's cache.
@@ -133,6 +135,8 @@ func settingKey(id views.SettingID) string {
 		return "plaza"
 	case views.SetWheelKey:
 		return "wheel_key"
+	case views.SetCaretEffect:
+		return protocol.CaretEffectKey
 	}
 	return ""
 }
@@ -173,21 +177,12 @@ func (a *App) applyAccountSettings(s protocol.Settings) {
 // previewSetting puts a candidate in effect everywhere without saving or
 // uploading it, so the page shows what it would look like.
 func (a *App) previewSetting(key, v string) {
-	if key == "self_text" || key == "other_text" {
-		// The quick wheel renders these previews directly from its selection.
+	if key == "theme" || key == "self_text" || key == "other_text" || key == protocol.CaretEffectKey {
+		// These candidates are rendered directly from the wheel selection.
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if key == "theme" {
-		if a.vipLocked(key, v) {
-			a.applyTheme()
-		} else {
-			a.applyThemeName(v)
-		}
-		a.markDirty()
-		return
-	}
 	a.previewing = true
 	defer func() { a.previewing = false }()
 	s := a.cfg.accountSettings()

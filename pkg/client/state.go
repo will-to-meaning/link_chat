@@ -4,6 +4,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/rivo/uniseg"
 
 	"link-chat/pkg/protocol"
 )
@@ -386,6 +389,27 @@ func (s *AppState) InsertRunes(rs []rune) {
 	s.InputErr = ""
 }
 
+// OverwriteRune replaces the grapheme at the cursor, keeping explicit line breaks.
+func (s *AppState) OverwriteRune(r rune) {
+	if s.InputCursor >= len(s.Input) || s.Input[s.InputCursor] == '\n' {
+		s.InsertRunes([]rune{r})
+		return
+	}
+	start := 0
+	glyphs := uniseg.NewGraphemes(string(s.Input))
+	for glyphs.Next() {
+		end := start + utf8.RuneCountInString(glyphs.Str())
+		if s.InputCursor < end {
+			s.Input[start] = r
+			s.Input = append(s.Input[:start+1], s.Input[end:]...)
+			s.InputCursor = start + 1
+			s.InputErr = ""
+			return
+		}
+		start = end
+	}
+}
+
 // Backspace deletes the rune before the cursor.
 func (s *AppState) Backspace() {
 	if s.InputCursor == 0 {
@@ -452,9 +476,34 @@ func (s *AppState) DeleteWordBefore() {
 	s.InputCursor = i
 }
 
-// CursorHome and CursorEnd are line-wise jumps for the single-line composer.
-func (s *AppState) CursorHome() { s.InputCursor = 0 }
-func (s *AppState) CursorEnd()  { s.InputCursor = len(s.Input) }
+func (s *AppState) inputLineBounds(cursor int) (start, end int) {
+	start, end = cursor, cursor
+	for start > 0 && s.Input[start-1] != '\n' {
+		start--
+	}
+	for end < len(s.Input) && s.Input[end] != '\n' {
+		end++
+	}
+	return start, end
+}
+
+func (s *AppState) CursorHome() { s.InputCursor, _ = s.inputLineBounds(s.InputCursor) }
+func (s *AppState) CursorEnd()  { _, s.InputCursor = s.inputLineBounds(s.InputCursor) }
+
+// MoveCursorLine moves to an adjacent explicit line, keeping the rune column when it fits.
+func (s *AppState) MoveCursorLine(direction int) {
+	start, end := s.inputLineBounds(s.InputCursor)
+	column := s.InputCursor - start
+	switch {
+	case direction < 0 && start > 0:
+		start, end = s.inputLineBounds(start - 1)
+	case direction > 0 && end < len(s.Input):
+		start, end = s.inputLineBounds(end + 1)
+	default:
+		return
+	}
+	s.InputCursor = min(start+column, end)
+}
 
 // TakeInput returns the trimmed input and clears it, used when sending.
 func (s *AppState) TakeInput() string {

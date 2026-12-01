@@ -438,6 +438,170 @@ func TestWheelSubmenuPreviewsAndKeeps(t *testing.T) {
 	}
 }
 
+func TestChatWheelCanSwapAndSaveComposerKeys(t *testing.T) {
+	a, ctx := newOpenKeyTestApp(t)
+	a.st.MotionOff = true
+	a.st.RestoreInput("kept draft")
+	a.handleKey(ctx, specialKey(tcell.KeyF1))
+	if !hasLabel(wheelLabels(a), i18n.WheelSendMessage) {
+		t.Fatal("chat wheel has no send fallback")
+	}
+	index := -1
+	for i, item := range a.ui.Wheel.Items {
+		if item.Setting == views.SetComposeKeys {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		t.Fatal("chat wheel has no Enter key setting")
+	}
+	a.ui.Wheel.Sel = index
+	a.handleKey(ctx, specialKey(tcell.KeyEnter))
+	turn(a, ctx, 1)
+	a.handleKey(ctx, specialKey(tcell.KeyEnter))
+	saved, err := LoadConfig(a.cfgPath)
+	if err != nil || saved.composeKeyMode() != composeEnterSend {
+		t.Fatalf("mode not persisted: %q (%v)", saved.ComposeKeys, err)
+	}
+	if a.composeKeysTip(nowTime()) != i18n.ComposeEnterSends.Get(a.lang) || a.st.InputText() != "kept draft" {
+		t.Fatal("changing the key mode did not update its hint or preserve the draft")
+	}
+}
+
+func TestChatEnterKeysTipBesideWheelExpiresAndReappears(t *testing.T) {
+	a, ctx := newOpenKeyTestApp(t)
+	now := freezeClock(t, time.Unix(5000, 0))
+	a.settleFold()
+	s := a.scr.(tcell.SimulationScreen)
+	w, h := s.Size()
+	a.render()
+	footer := screenRow(s, h-1)
+	hint := i18n.ComposeCtrlEnterSends.Get(a.lang)
+	if tip, f1 := strings.Index(footer, hint), strings.Index(footer, "F1"); tip < 0 || f1 <= tip {
+		t.Fatalf("expected the chat tip beside F1 in the footer: %q", footer)
+	}
+	content := views.ContentRect(w, h)
+	if strings.Contains(screenRow(s, content.Y+content.H-2), hint) {
+		t.Fatal("the key tip should not be in the composer border")
+	}
+	*now = now.Add(composeTipDuration)
+	a.render()
+	if footer := screenRow(s, h-1); strings.Contains(footer, hint) || !strings.Contains(footer, "F1") {
+		t.Fatalf("the tip should expire by itself: %q", footer)
+	}
+	a.handleKey(ctx, specialKey(tcell.KeyEscape))
+	a.render()
+	a.handleKey(ctx, specialKey(tcell.KeyTab))
+	a.render()
+	if footer := screenRow(s, h-1); !strings.Contains(footer, hint) {
+		t.Fatalf("refocusing chat should show the tip again: %q", footer)
+	}
+}
+
+func TestChatWheelPreviewsCaretEffectsInsideTheComposer(t *testing.T) {
+	a, ctx := newOpenKeyTestApp(t)
+	now := freezeClock(t, time.Unix(5000, 0))
+	a.settleFold()
+	a.st.RestoreInput("kept draft")
+	a.st.InputCursor = 2
+	s := a.scr.(tcell.SimulationScreen)
+	w, h := s.Size()
+	content := views.ContentRect(w, h)
+	main := views.MainRectAt(content, a.foldNow(*now))
+	_, comp := views.ComposerRect(main, 1)
+	a.render()
+	top := screenRow(s, comp.Y+1)
+	bottom := screenRow(s, comp.Y+comp.H-1)
+	a.handleKey(ctx, specialKey(tcell.KeyF1))
+	for i, item := range a.ui.Wheel.Items {
+		if item.Setting == views.SetCaretEffect {
+			a.ui.Wheel.Sel = i
+			break
+		}
+	}
+	a.handleKey(ctx, specialKey(tcell.KeyEnter))
+	if sub := a.ui.Wheel.Sub; !sub.Open || sub.Setting != views.SetCaretEffect {
+		t.Fatal("F1 did not open the caret effect choices")
+	}
+	turn(a, ctx, 1)
+	*now = now.Add(250 * time.Millisecond)
+	a.render()
+	if screenRow(s, comp.Y+1) != top || screenRow(s, comp.Y+comp.H-1) != bottom {
+		t.Fatal("the choices altered the composer's borders")
+	}
+	if glyph, _, _, _ := s.GetContent(comp.X+4+len("kept draft")+2, comp.Y+2); glyph == ' ' {
+		t.Fatal("the highlighted effect did not appear after the draft in the composer")
+	}
+	if glyph, _, _, _ := s.GetContent(comp.X+1, main.Y+main.H-1); glyph != ' ' {
+		t.Fatalf("expected a blank row below the composer, got %q", glyph)
+	}
+	a.handleKey(ctx, specialKey(tcell.KeyEscape))
+	if a.ui.Wheel.Sub.Open || a.st.InputText() != "kept draft" || a.st.InputCursor != 2 || a.cfg.CaretEffect == "meteor" {
+		t.Fatal("cancelling the preview changed the draft or the saved effect")
+	}
+	a.st.RestoreInput("")
+	a.handleKey(ctx, specialKey(tcell.KeyEnter))
+	a.render()
+	if !strings.Contains(screenRow(s, comp.Y+2), i18n.CaretSample.Get(a.lang)) || len(a.st.Input) != 0 {
+		t.Fatal("an empty composer should show a sample without creating a draft")
+	}
+	a.handleKey(ctx, specialKey(tcell.KeyEscape))
+	a.handleKey(ctx, specialKey(tcell.KeyEscape))
+	a.render()
+	if !strings.Contains(screenRow(s, comp.Y+2), i18n.ComposeHint.Get(a.lang)) {
+		t.Fatal("leaving the chooser should restore the empty composer hint")
+	}
+}
+
+func TestCaretSettingsKeepPreviewBelowTheChoices(t *testing.T) {
+	a, _ := newOpenKeyTestApp(t)
+	now := freezeClock(t, time.Unix(5000, 0))
+	a.openSettings()
+	a.settleFold()
+	for cat, category := range views.Categories() {
+		for i, item := range category.Items {
+			if item.ID == views.SetCaretEffect {
+				a.ui.SettingsNav = views.SettingsNav{Cat: cat, Item: i, Level: views.LevelItem}
+			}
+		}
+	}
+	s := a.scr.(tcell.SimulationScreen)
+	for _, size := range [][2]int{{100, 30}, {58, 20}} {
+		s.SetSize(size[0], size[1])
+		content := views.ContentRect(size[0], size[1])
+		a.ui.SettingsNav.Level = views.LevelItem
+		a.render()
+		preview := a.ui.SettingsDrawn.Preview
+		if preview.Empty() || preview.Y+preview.H != content.Y+content.H-1 {
+			t.Fatalf("preview should sit one row above the bottom at %v, got %+v", size, preview)
+		}
+		top := screenRow(s, preview.Y)
+		bottom := screenRow(s, preview.Y+preview.H-1)
+		inputRow := preview.Y + preview.H - 2
+		plainInput := screenRow(s, inputRow)
+		if !strings.Contains(screenText(s), "看起来不错") {
+			t.Fatalf("expected conversation and composer together at %v", size)
+		}
+		a.ui.SettingsNav.Level = views.LevelChoose
+		for index, effect := range a.choiceValues(views.SetCaretEffect) {
+			a.openChoiceFan()
+			a.ui.SettingsNav.Choice = index
+			*now = now.Add(time.Second)
+			a.render()
+			if a.ui.SettingsDrawn.Preview != preview || screenRow(s, preview.Y) != top || screenRow(s, preview.Y+preview.H-1) != bottom {
+				t.Fatalf("the %q fan changed the preview position or painted over its borders at %v", effect, size)
+			}
+			if !strings.Contains(screenRow(s, inputRow), i18n.CaretSample.Get(a.lang)) {
+				t.Fatalf("the %q fan painted over the preview text at %v", effect, size)
+			}
+			if effect == "meteor" && screenRow(s, inputRow) == plainInput {
+				t.Fatalf("the candidate did not animate the shared composer at %v", size)
+			}
+		}
+	}
+}
+
 // turn turns the open wheel (or its submenu) by one, with whichever keys its
 // direction gives.
 func turn(a *App, ctx context.Context, d int) {

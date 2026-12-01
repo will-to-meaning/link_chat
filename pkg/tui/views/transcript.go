@@ -282,11 +282,13 @@ func ComposerRect(main widget.Rect, inputLines int) (transcript, composer widget
 	if h > layout.InputMaxRows {
 		h = layout.InputMaxRows
 	}
-	// One row of gap, one border row top and bottom for the composer box.
+	// One row of gap above, one border row top and bottom for the composer box.
 	need := h + 3
 	if need > main.H-4 {
 		need = main.H / 3
 	}
+	// Keep one blank row between the composer and the status divider.
+	main.H = max(0, main.H-1)
 	return widget.Rect{X: main.X, Y: main.Y, W: main.W, H: main.H - need},
 		widget.Rect{X: main.X, Y: main.Y + main.H - need, W: main.W, H: need}
 }

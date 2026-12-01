@@ -35,6 +35,8 @@ type SettingsPageModel struct {
 	PreviewT     theme.Tokens
 	PreviewLang  i18n.Lang
 	NameInFlight bool
+	CaretPreview CaretEffectModel
+	CaretMotion  bool
 	// Drawn, when set, receives where the item under the cursor and the preview
 	// ended up, for the candidate fan drawn over the page.
 	Drawn *SettingsDrawn
@@ -55,10 +57,8 @@ const (
 	settingsGap    = 3  // between the columns, with a rule in the middle
 	settingsLabelW = 20 // an item's label column
 	previewMinW    = 34
-	// previewMinH is the shortest preview worth drawing: the border and the last
-	// ten rows of the sample, which hold the other person's bubble, a time line and
-	// the user's reply.
-	previewMinH = 12
+	previewMinH    = 4
+	previewMaxH    = 16
 )
 
 // SettingsTitleX is where the page's title starts in r: centred, like a
@@ -99,6 +99,7 @@ func (v SettingsPage) Render(s tcell.Screen, r widget.Rect, m SettingsPageModel,
 	for y := body.Y; y < body.Y+body.H; y++ {
 		s.SetContent(ruleX, y, ruleGlyph(v.T), nil, v.T.BorderSoftStyle())
 	}
+	DrawNeonLine(s, v.T, widget.Rect{X: ruleX, Y: body.Y, W: 1, H: body.H}, true, m.CaretPreview.Elapsed, m.CaretMotion)
 	if right.W > 0 {
 		if a, ok := ActionAt(m.Nav.Cat); ok {
 			v.actionNote(s, right, a, lang)
@@ -166,23 +167,7 @@ func (v SettingsPage) actionNote(s tcell.Screen, r widget.Rect, a AccountAction,
 	}
 }
 
-// items draws the right column: the category's title, its items with their
-// values and, for a category that changes how chat looks, the preview centred in
-// the space below them.
-//
-// The choice mode opens a wheel on the item being chosen (spec tui-settings /
-// 选择模式):
-//
-//   - the rows within wheelClear of that item, above and below, are hidden
-//     whatever the number of candidates, so a two-way switch hides as much as a
-//     long list does; the wheel shows at most wheelAbove candidates each way, so
-//     there is always a blank row between it and the nearest other item;
-//   - the rest of the right column — the category's title and the items left
-//     showing — goes faint, so the wheel is the one thing that stands out there.
-//     The category column beside it is left as it is;
-//   - the list always starts wheelAbove rows below the title, and the preview
-//     always stays wheelClear rows below the list, so even the first or last
-//     item's wheel fits and nothing moves when the mode is entered or left.
+// items draws the settings and reserves the bottom for the shared preview.
 func (v SettingsPage) items(s tcell.Screen, r widget.Rect, m SettingsPageModel, lang i18n.Lang) {
 	cats := Categories()
 	if m.Nav.Cat < 0 || m.Nav.Cat >= len(cats) {
@@ -209,7 +194,7 @@ func (v SettingsPage) items(s tcell.Screen, r widget.Rect, m SettingsPageModel, 
 		label := layout.Truncate(it.Label.Get(lang), labelW)
 		val := ""
 		if m.Value != nil {
-			val = m.Value(it.ID)
+			val = layout.Truncate(m.Value(it.ID), r.W-valueX-1)
 		}
 		labelStyle, valStyle := v.T.Body(), v.T.Muted()
 		if it.Kind == SettingReadOnly {
@@ -222,7 +207,7 @@ func (v SettingsPage) items(s tcell.Screen, r widget.Rect, m SettingsPageModel, 
 		}
 		c.Text(1, y, label, labelStyle)
 		if val != "" {
-			c.Text(valueX, y, layout.Truncate(val, r.W-valueX-1), valStyle)
+			c.Text(valueX, y, val, valStyle)
 		}
 		if i == m.Nav.Item && m.Drawn != nil {
 			m.Drawn.Item = widget.Rect{X: r.X, Y: r.Y + y, W: r.W, H: 1}
@@ -231,23 +216,21 @@ func (v SettingsPage) items(s tcell.Screen, r widget.Rect, m SettingsPageModel, 
 	}
 
 	if cat.Preview {
-		// Under the list and the clear space a wheel on its last item keeps: the
-		// same in both modes.
-		used := first + len(cat.Items) + wheelClear
-		area := widget.Rect{X: r.X, Y: r.Y + used, W: r.W, H: r.H - used}
-		pw := minInt(area.W, 60)
-		full := PreviewHeight(pw, m.Preview, m.PreviewLang)
-		ph := minInt(full, area.H)
-		// The whole sample fits: draw it, however short it is — without borders
-		// it is shorter than previewMinH and still complete. Cut down to the room
-		// left, it must keep at least previewMinH rows, or it is left out.
-		if pw >= previewMinW && (ph == full || ph >= previewMinH) {
+		itemRows := 0
+		for _, category := range cats {
+			if category.Preview {
+				itemRows = max(itemRows, len(category.Items))
+			}
+		}
+		pw := min(r.W, 60)
+		ph := min(previewMaxH, r.H-first-itemRows-1)
+		if pw >= previewMinW && ph >= previewMinH {
 			pr := widget.Rect{
-				X: area.X + (area.W-pw)/2,
-				Y: area.Y + (area.H-ph)/2,
+				X: r.X + (r.W-pw)/2,
+				Y: r.Y + r.H - ph - 1,
 				W: pw, H: ph,
 			}
-			MiniPreview{T: m.PreviewT}.Render(s, pr, m.Preview, m.PreviewLang)
+			MiniPreview{T: m.PreviewT}.Render(s, pr, m.Preview, m.PreviewLang, m.CaretPreview, m.CaretMotion)
 			if m.Drawn != nil {
 				m.Drawn.Preview = pr
 			}
@@ -274,10 +257,6 @@ const ItemsRow = 1 + wheelAbove
 // wheelAbove is how many candidates the wheel shows above and below the current
 // one: the two fading steps.
 const wheelAbove = 2
-
-// wheelClear is how many rows are kept clear above and below the item being
-// chosen: the wheel's reach and one blank row beyond it.
-const wheelClear = wheelAbove + 1
 
 // MiniPreview is the small chat shown under the settings that change how chat
 // looks. It is drawn with the same layout and drawing code as the real
@@ -308,23 +287,8 @@ func previewConversation(lang i18n.Lang) *client.Conversation {
 
 const previewMe = "preview-me"
 
-// PreviewHeight is how tall the preview box must be at width w to show the whole
-// sample conversation with layout lay: its rows plus the border. A candidate that
-// changes the wrapping (a narrower bubble, say) changes the height with it, so
-// the sample is never cut off.
-func PreviewHeight(w int, lay Layout, lang i18n.Lang) int {
-	cv := previewConversation(lang)
-	inner := w - 4
-	if inner <= 0 {
-		return 2
-	}
-	items := LayoutMessagesWith(cv.Messages, inner, previewMe, cv.Messages[1].CreatedAt, lang, lay)
-	return TotalHeight(items) + 2
-}
-
-// Render draws the preview box: a border in the general border colour, and inside
-// it the sample conversation laid out with lay.
-func (v MiniPreview) Render(s tcell.Screen, r widget.Rect, lay Layout, lang i18n.Lang) {
+// Render draws the sample conversation and input in one frame.
+func (v MiniPreview) Render(s tcell.Screen, r widget.Rect, lay Layout, lang i18n.Lang, effect CaretEffectModel, motion bool) {
 	c := widget.NewCanvas(s, v.T, r)
 	c.Fill(v.T.Base())
 	c.BoxTitle(i18n.PreviewTitle.Get(lang), v.T.BorderStyle(), v.T.Faint())
@@ -333,8 +297,22 @@ func (v MiniPreview) Render(s tcell.Screen, r widget.Rect, lay Layout, lang i18n
 		return
 	}
 	cv := previewConversation(lang)
-	items := LayoutMessagesWith(cv.Messages, inner.W, previewMe, cv.Messages[1].CreatedAt, lang, lay)
-	// The whole sample when it fits; otherwise its end, which keeps both speakers
-	// and the time line between them.
-	Transcript{T: v.T}.drawWindow(s, inner, items, maxInt(0, TotalHeight(items)-inner.H))
+	history, input := inner.TakeBottom(1)
+	if history.H >= 4 {
+		history.H--
+		widget.NewCanvas(s, v.T, inner.Row(history.H)).Rule(0, v.T.BorderSoftStyle())
+	}
+	if history.H >= 3 {
+		items := LayoutMessagesWith(cv.Messages, history.W, previewMe, cv.Messages[1].CreatedAt, lang, lay)
+		Transcript{T: v.T}.drawWindow(s, history, items, max(0, TotalHeight(items)-history.H))
+	} else if !history.Empty() {
+		widget.NewCanvas(s, v.T, history).Text(0, 0, cv.Messages[1].Body, v.T.Muted())
+	}
+	DrawStarlight(s, v.T, history, effect.Elapsed, motion)
+	DrawRain(s, v.T, history, effect.Elapsed, motion)
+	DrawNeonFrame(s, v.T, r, effect.Elapsed, motion)
+	draft := []rune(layout.Truncate(i18n.CaretSample.Get(lang), max(0, input.W-3)))
+	Composer{T: v.T}.renderInput(s, input, input, ComposerModel{
+		Input: draft, Cursor: len(draft), CaretMotion: motion, Effect: effect,
+	}, true, lang)
 }

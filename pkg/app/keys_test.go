@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 
@@ -143,20 +144,27 @@ func TestTabCyclesFocus(t *testing.T) {
 	}
 }
 
-// Enter sends when the composer has focus, and does not open a conversation.
-func TestEnterSendsFromComposer(t *testing.T) {
-	a, ctx := newKeyTestApp(t)
-	// Without a transport or conversation a send is a no-op, so what is asserted
-	// is that Enter was treated as "send" rather than as a list action: the draft
-	// is consumed either way, which distinguishes it from typing a literal newline.
-	a.st.EnsureConversation("c1")
-	a.st.ActiveID = "c1"
-	a.st.RestoreInput("hello")
-
-	a.handleKey(ctx, specialKey(tcell.KeyEnter))
-
-	if got := a.st.InputText(); got == "hello\n" {
-		t.Fatal("Enter inserted a newline instead of sending")
+func TestComposerEnterUsesConfiguredMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		mod        tcell.ModMask
+		want       string
+	}{
+		{"default Enter", "", tcell.ModNone, "hello\n"},
+		{"default Ctrl+Enter", "", tcell.ModCtrl, "hello"},
+		{"alternate Enter", composeEnterSend, tcell.ModNone, "hello"},
+		{"alternate Ctrl+Enter", composeEnterSend, tcell.ModCtrl, "hello\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, ctx := newOpenKeyTestApp(t)
+			a.cfg.ComposeKeys = tc.mode
+			a.st.RestoreInput("hello")
+			a.handleKey(ctx, tcell.NewEventKey(tcell.KeyEnter, 0, tc.mod))
+			// A test without a transport retains the draft on a send attempt.
+			if got := a.st.InputText(); got != tc.want {
+				t.Fatalf("draft=%q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -168,6 +176,85 @@ func TestShiftEnterInsertsNewline(t *testing.T) {
 	a.handleKey(context.Background(), ev)
 	if got := a.st.InputText(); got != "line one\n" {
 		t.Fatalf("Shift+Enter gave %q", got)
+	}
+}
+
+func TestComposerHandlesWindowsCtrlEnterAndMultilinePaste(t *testing.T) {
+	a, ctx := newOpenKeyTestApp(t)
+	a.st.RestoreInput("draft")
+	windowsCtrlEnter := tcell.NewEventKey(tcell.KeyRune, 'j', tcell.ModCtrl)
+	a.handleKey(ctx, windowsCtrlEnter)
+	if got := a.st.InputText(); got != "draft" {
+		t.Fatalf("Windows Ctrl+Enter should attempt to send, draft=%q", got)
+	}
+	a.cfg.ComposeKeys = composeEnterSend
+	a.handleEvent(ctx, tcell.NewEventPaste(true))
+	a.handleEvent(ctx, specialKey(tcell.KeyEnter))
+	a.handleEvent(ctx, tcell.NewEventKey(tcell.KeyCtrlJ, 0, tcell.ModCtrl))
+	a.handleEvent(ctx, key('二'))
+	a.handleEvent(ctx, tcell.NewEventPaste(false))
+	if got := a.st.InputText(); got != "draft\n二" {
+		t.Fatalf("pasted CRLF should insert a single newline, draft=%q", got)
+	}
+}
+
+func TestComposerMovesBetweenDraftLines(t *testing.T) {
+	a, ctx := newOpenKeyTestApp(t)
+	a.st.RestoreInput("first\n二\nlast")
+	a.handleKey(ctx, specialKey(tcell.KeyUp))
+	if a.st.InputCursor != len([]rune("first\n二")) {
+		t.Fatalf("Up did not clamp to the shorter line: %d", a.st.InputCursor)
+	}
+	a.handleKey(ctx, specialKey(tcell.KeyHome))
+	if a.st.InputCursor != len("first\n") {
+		t.Fatalf("Home did not go to this line's start: %d", a.st.InputCursor)
+	}
+	a.handleKey(ctx, specialKey(tcell.KeyDown))
+	a.handleKey(ctx, specialKey(tcell.KeyEnd))
+	if a.st.InputCursor != len(a.st.Input) {
+		t.Fatalf("Down/End did not go to the last line's end: %d", a.st.InputCursor)
+	}
+}
+
+func TestComposerInsertModeAndReturnToDraftEnd(t *testing.T) {
+	a, ctx := newOpenKeyTestApp(t)
+	a.st.RestoreInput("甲乙\n丙")
+	a.st.InputCursor = 1
+	a.anim.shimmerStart = nowTime().Add(-700 * time.Millisecond)
+	scr := a.scr.(tcell.SimulationScreen)
+	a.render()
+	x, y, visible := scr.GetCursor()
+	if !visible {
+		t.Fatal("insert mode should show the terminal bar over the draft")
+	}
+	a.handleKey(ctx, specialKey(tcell.KeyInsert))
+	a.render()
+	if _, _, visible := scr.GetCursor(); visible {
+		t.Fatal("overwrite mode should hide the terminal bar when the underline takes over")
+	}
+	_, _, style, _ := scr.GetContent(x, y)
+	_, _, attrs := style.Decompose()
+	if attrs&tcell.AttrUnderline == 0 {
+		t.Fatal("switching modes should immediately show the overwrite underline")
+	}
+	a.handleKey(ctx, key('丁'))
+	if got := a.st.InputText(); got != "甲丁\n丙" || !a.ui.overwriteDraft {
+		t.Fatalf("overwrite gave %q", got)
+	}
+	a.handleKey(ctx, key('戊'))
+	if got := a.st.InputText(); got != "甲丁戊\n丙" {
+		t.Fatalf("overwrite removed a line break: %q", got)
+	}
+	a.handleKey(ctx, specialKey(tcell.KeyInsert))
+	a.st.InputCursor = 1
+	a.handleKey(ctx, key('新'))
+	if got := a.st.InputText(); got != "甲新丁戊\n丙" || a.ui.overwriteDraft {
+		t.Fatalf("insert gave %q", got)
+	}
+	a.handleKey(ctx, specialKey(tcell.KeyEscape))
+	a.handleKey(ctx, specialKey(tcell.KeyTab))
+	if a.st.Focus != client.FocusInput || a.st.InputCursor != len(a.st.Input) {
+		t.Fatalf("return to chat should focus the composer at the end, got focus=%v cursor=%d", a.st.Focus, a.st.InputCursor)
 	}
 }
 
@@ -260,9 +347,9 @@ func TestArrowKeysPreferCaretOverFocus(t *testing.T) {
 	}
 }
 
-// Once the caret reaches the start, ← hands focus to the list, and the draft and
-// caret survive the trip so → brings the user back exactly where they were.
-func TestHandOffLeftKeepsDraftAndCaret(t *testing.T) {
+// Once the caret reaches the start, ← hands focus to the list. → returns to
+// the saved draft with the caret at its end.
+func TestHandOffLeftKeepsDraftAndReturnsToEnd(t *testing.T) {
 	a, ctx := newOpenKeyTestApp(t)
 	a.st.Focus = client.FocusInput
 	a.st.RestoreInput("draft text")
@@ -283,8 +370,8 @@ func TestHandOffLeftKeepsDraftAndCaret(t *testing.T) {
 	if a.st.Focus != client.FocusInput {
 		t.Fatalf("→ did not return to the composer: %v", a.st.Focus)
 	}
-	if a.st.InputText() != "draft text" || a.st.InputCursor != 0 {
-		t.Fatalf("state not restored: %q caret %d", a.st.InputText(), a.st.InputCursor)
+	if a.st.InputText() != "draft text" || a.st.InputCursor != len(a.st.Input) {
+		t.Fatalf("expected the saved draft and its end: %q caret %d", a.st.InputText(), a.st.InputCursor)
 	}
 }
 
