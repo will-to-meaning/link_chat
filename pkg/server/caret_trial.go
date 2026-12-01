@@ -9,7 +9,7 @@ func (s *Server) opCaretTrial(c *Conn, id string, p protocol.ReqPayload) {
 	}
 	var req protocol.CaretTrialRequest
 	if err := protocol.DecodePayload(p.Data, &req); err != nil ||
-		(req.Effect != "" && req.Effect != protocol.CaretEffectNone && !protocol.IsVIPCaretEffect(req.Effect)) {
+		(req.Effect != "" && req.Effect != protocol.CaretEffectNone && !protocol.IsVIPCaretEffect(req.Effect) && !protocol.IsVIPSendEffect(req.Effect)) {
 		s.fail(c, id, protocol.NewErrorCode(protocol.CodeInvalidArgument))
 		return
 	}

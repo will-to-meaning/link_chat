@@ -282,7 +282,8 @@ func (a *App) renderPage(main widget.Rect, nameInFlight bool) {
 			Value: a.settingText, Choices: a.choiceLabels,
 			Preview: lay, PreviewT: tk, PreviewLang: lang, NameInFlight: nameInFlight,
 			CaretPreview: a.caretEffectPreview(nowTime()), CaretMotion: a.animated(),
-			Drawn: &a.ui.SettingsDrawn,
+			SendPreview: a.sendEffectPreview(nowTime()),
+			Drawn:       &a.ui.SettingsDrawn,
 		}, a.lang)
 	case client.PageHelp:
 		views.HelpPage{T: a.tokens}.Render(a.scr, main, views.HelpPageModel{
@@ -338,6 +339,8 @@ func (a *App) drawStaticMarker(content widget.Rect, f client.Focus) {
 func (a *App) renderTranscriptAndComposer(main widget.Rect, nameInFlight bool) {
 	inputLines := wrappedLineCount(a.st.InputText(), main.W-6)
 	trRect, compRect := views.ComposerRect(main, inputLines)
+	now := nowTime()
+	flight := a.messageFlight(main, now)
 
 	tr := views.Transcript{T: a.tokens}
 	total := tr.Render(a.scr, trRect, views.TranscriptModel{
@@ -349,6 +352,7 @@ func (a *App) renderTranscriptAndComposer(main widget.Rect, nameInFlight bool) {
 		Focus:            a.st.Focus,
 		NameInFlight:     nameInFlight,
 		Layout:           a.transcriptLayout(),
+		Flight:           flight,
 	}, a.lang)
 
 	// Clamp the scroll to what actually exists, so repeated PageUp at the top
@@ -360,8 +364,11 @@ func (a *App) renderTranscriptAndComposer(main widget.Rect, nameInFlight bool) {
 		a.ui.Scroll = 0
 	}
 
-	now := nowTime()
 	input, cursor := a.st.Input, a.st.InputCursor
+	placeholder := i18n.ComposeHint.Get(a.lang)
+	if flight != nil {
+		placeholder = ""
+	}
 	effect := views.CaretEffectModel{
 		Name: a.effectiveCaretEffect(now), Elapsed: now.Sub(a.anim.shimmerStart),
 		TypingAge: now.Sub(a.anim.lastCaretKey), Strength: a.anim.caretStrength, Seed: a.anim.shimmerStart.UnixNano(),
@@ -384,7 +391,7 @@ func (a *App) renderTranscriptAndComposer(main widget.Rect, nameInFlight bool) {
 		Focus:        a.st.Focus,
 		ReadOnly:     a.st.State != client.StateReady || a.st.Muted(now.UnixMilli()),
 		ReadOnlyText: a.mutedText(),
-		Placeholder:  i18n.ComposeHint.Get(a.lang),
+		Placeholder:  placeholder,
 		CaretMotion:  a.animated(),
 		HideCaret:    a.ui.Dialog != views.DialogNone || (a.wheelMoving(now) && !previewCaret) || a.entranceRunning(now),
 		Overwrite:    a.ui.overwriteDraft,
@@ -395,6 +402,14 @@ func (a *App) renderTranscriptAndComposer(main widget.Rect, nameInFlight bool) {
 		Elapsed:      now.Sub(a.anim.shimmerStart),
 		Depth:        a.animDepth(),
 	}, a.lang)
+	if flight != nil {
+		var protected widget.Rect
+		if len(input) > 0 {
+			protected = compRect
+		}
+		_, flightArea := main.Take(2)
+		flight.Draw(a.scr, a.tokens, flightArea, protected)
+	}
 }
 
 // renderDialog paints the modal layer when one is open.

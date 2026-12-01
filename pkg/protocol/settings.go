@@ -70,6 +70,7 @@ var SettingSpecs = []SettingSpec{
 	// wheel_key is the key that opens and closes the quick wheel.
 	{Key: "wheel_key", Default: "f1", Choices: WheelKeys},
 	{Key: CaretEffectKey, Default: CaretEffectNone, Choices: append([]string{CaretEffectNone}, caretVIPChoices...), VIPChoices: caretVIPChoices},
+	{Key: SendEffectKey, Default: SendEffectNone, Choices: append([]string{SendEffectNone}, sendVIPChoices...), VIPChoices: sendVIPChoices},
 }
 
 func specFor(key string) (SettingSpec, bool) {

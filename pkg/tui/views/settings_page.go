@@ -37,6 +37,7 @@ type SettingsPageModel struct {
 	NameInFlight bool
 	CaretPreview CaretEffectModel
 	CaretMotion  bool
+	SendPreview  *SendEffectPreview
 	// Drawn, when set, receives where the item under the cursor and the preview
 	// ended up, for the candidate fan drawn over the page.
 	Drawn *SettingsDrawn
@@ -230,7 +231,7 @@ func (v SettingsPage) items(s tcell.Screen, r widget.Rect, m SettingsPageModel, 
 				Y: r.Y + r.H - ph - 1,
 				W: pw, H: ph,
 			}
-			MiniPreview{T: m.PreviewT}.Render(s, pr, m.Preview, m.PreviewLang, m.CaretPreview, m.CaretMotion)
+			MiniPreview{T: m.PreviewT}.Render(s, pr, m.Preview, m.PreviewLang, m.CaretPreview, m.CaretMotion, m.SendPreview)
 			if m.Drawn != nil {
 				m.Drawn.Preview = pr
 			}
@@ -288,7 +289,7 @@ func previewConversation(lang i18n.Lang) *client.Conversation {
 const previewMe = "preview-me"
 
 // Render draws the sample conversation and input in one frame.
-func (v MiniPreview) Render(s tcell.Screen, r widget.Rect, lay Layout, lang i18n.Lang, effect CaretEffectModel, motion bool) {
+func (v MiniPreview) Render(s tcell.Screen, r widget.Rect, lay Layout, lang i18n.Lang, effect CaretEffectModel, motion bool, send *SendEffectPreview) {
 	c := widget.NewCanvas(s, v.T, r)
 	c.Fill(v.T.Base())
 	c.BoxTitle(i18n.PreviewTitle.Get(lang), v.T.BorderStyle(), v.T.Faint())
@@ -298,21 +299,37 @@ func (v MiniPreview) Render(s tcell.Screen, r widget.Rect, lay Layout, lang i18n
 	}
 	cv := previewConversation(lang)
 	history, input := inner.TakeBottom(1)
+	sample := layout.Truncate(i18n.CaretSample.Get(lang), max(0, input.W-3))
+	var flight *MessageFlight
 	if history.H >= 4 {
 		history.H--
 		widget.NewCanvas(s, v.T, inner.Row(history.H)).Rule(0, v.T.BorderSoftStyle())
 	}
 	if history.H >= 3 {
+		if motion && send != nil {
+			cv.Messages[1].Body = sample
+			flight = send.flight(input, cv.Messages[1].ID, sample)
+		}
 		items := LayoutMessagesWith(cv.Messages, history.W, previewMe, cv.Messages[1].CreatedAt, lang, lay)
-		Transcript{T: v.T}.drawWindow(s, history, items, max(0, TotalHeight(items)-history.H))
+		start := max(0, TotalHeight(items)-history.H)
+		Transcript{T: v.T}.drawWindow(s, history, items, start)
+		if flight != nil {
+			flight.findDestinations(s, history, items, start)
+		}
 	} else if !history.Empty() {
 		widget.NewCanvas(s, v.T, history).Text(0, 0, cv.Messages[1].Body, v.T.Muted())
 	}
 	DrawStarlight(s, v.T, history, effect.Elapsed, motion)
 	DrawRain(s, v.T, history, effect.Elapsed, motion)
 	DrawNeonFrame(s, v.T, r, effect.Elapsed, motion)
-	draft := []rune(layout.Truncate(i18n.CaretSample.Get(lang), max(0, input.W-3)))
+	draft := []rune(sample)
+	if motion && send != nil && history.H >= 3 {
+		draft = nil
+	}
 	Composer{T: v.T}.renderInput(s, input, input, ComposerModel{
 		Input: draft, Cursor: len(draft), CaretMotion: motion, Effect: effect,
 	}, true, lang)
+	if flight != nil {
+		flight.Draw(s, v.T, inner, widget.Rect{})
+	}
 }

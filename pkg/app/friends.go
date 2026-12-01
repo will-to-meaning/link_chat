@@ -348,10 +348,10 @@ func (a *App) handleDMPickKey(ctx context.Context, ev *tcell.EventKey) {
 		a.moveFocus(client.FocusList)
 	case tcell.KeyUp:
 		d.Selected = clamp(d.Selected-1, 0, maxInt(0, len(friends)-1))
-		d.Err = ""
+		a.setInlineNotice(&d.Err, "")
 	case tcell.KeyDown:
 		d.Selected = clamp(d.Selected+1, 0, maxInt(0, len(friends)-1))
-		d.Err = ""
+		a.setInlineNotice(&d.Err, "")
 	case tcell.KeyEnter:
 		if len(friends) == 0 {
 			return

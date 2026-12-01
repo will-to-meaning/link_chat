@@ -54,6 +54,7 @@ type HelloPayload struct {
 	ChannelUpdate bool   `json:"channel_update,omitempty"`
 	VIPMembership bool   `json:"vip_membership,omitempty"`
 	CaretEffects  bool   `json:"caret_effects,omitempty"`
+	SendEffects   bool   `json:"send_effects,omitempty"`
 }
 
 // ClientOutdatedData is the data of a client_outdated error. ClientVersion is

@@ -63,6 +63,7 @@ type Config struct {
 	TimeFormat  string `json:"time_format,omitempty"`  // "24h" or "12h"
 	ComposeKeys string `json:"compose_keys,omitempty"` // "ctrl_enter_send" or "enter_send"
 	CaretEffect string `json:"caret_effect,omitempty"`
+	SendEffect  string `json:"send_effect,omitempty"`
 	// Message style. Absent means shown and the theme's colours.
 	MsgBorder   string `json:"msg_border,omitempty"`   // "show" or "hide"
 	MsgTime     string `json:"msg_time,omitempty"`     // "show" or "hide"
@@ -189,8 +190,9 @@ type App struct {
 	onFrame func()
 
 	ui UIState
-	// statusUntil is when a passing status notice goes; zero keeps it.
+	// statusUntil is when the status notice clears.
 	statusUntil time.Time
+	formNotices inlineNotices
 	// previewing is set while a wheel submenu puts a candidate in effect, so
 	// it is not saved.
 	previewing bool
@@ -620,24 +622,23 @@ func (a *App) setStatus(msg string, isErr bool) {
 	a.connStatus = false
 	a.st.StatusMsg = msg
 	a.st.StatusErr = isErr
-	// A passing notice ("saved") goes by itself after a moment; an error stays
-	// until something replaces it, so it is not missed.
 	a.statusUntil = time.Time{}
-	if msg != "" && !isErr {
+	if msg != "" {
 		a.statusUntil = nowTime().Add(statusLife)
 	}
 }
 
-// statusLife is how long a passing notice stays in the status bar.
+// statusLife is how long feedback stays on screen.
 const statusLife = 3 * time.Second
 
-// expireStatus clears a passing notice once its time is up. The main loop's
-// ticker repaints often enough for it to go on time.
+// expireStatus clears expired status and inline feedback on the next frame.
 func (a *App) expireStatus(now time.Time) {
-	if !a.statusUntil.IsZero() && now.After(a.statusUntil) && !a.connStatus {
+	if !a.statusUntil.IsZero() && !now.Before(a.statusUntil) {
 		a.st.StatusMsg, a.st.StatusErr = "", false
 		a.statusUntil = time.Time{}
+		a.connStatus = false
 	}
+	a.formNotices.expire(now)
 }
 
 // Run starts networking and the input loop, and blocks until quit.
@@ -748,7 +749,7 @@ func (a *App) tick() {
 	// a keystroke (spec tui-chat-client / 倒计时结束后恢复).
 	if a.ui.Login.RetryAt > 0 && a.ui.Login.RetryAt <= nowTime().UnixMilli() {
 		a.ui.Login.RetryAt = 0
-		a.ui.Login.Err = ""
+		a.setInlineNotice(&a.ui.Login.Err, "")
 		a.markDirty()
 	}
 	// A mute ends on its own at its expiry; nothing is pushed for that, so the
@@ -850,7 +851,7 @@ func (a *App) onOutdatedLocked(oe *client.OutdatedError) {
 		a.openLogin()
 	}
 	a.ui.Login.Busy = false
-	a.ui.Login.Err = msg
+	a.setInlineNotice(&a.ui.Login.Err, msg)
 	a.markDirty()
 }
 
@@ -923,7 +924,7 @@ func (a *App) handleBanned(tr *client.Transport, info protocol.SanctionInfo) {
 	a.st.MutedUntil, a.st.MutedForever = 0, false
 	a.openLogin()
 	a.ui.Login.Remembered = false
-	a.ui.Login.Err = msg
+	a.setInlineNotice(&a.ui.Login.Err, msg)
 	_ = SaveConfig(a.cfgPath, a.cfg)
 	a.mu.Unlock()
 	if previous != nil {
@@ -1034,6 +1035,7 @@ func (a *App) onAuthenticatedLocked(res protocol.AuthRes) {
 	tr := a.tr.Load()
 	a.vip = vipState{supported: tr != nil && tr.SupportsVIP()}
 	a.vip.caretTrial.supported = tr != nil && tr.SupportsCaretEffects()
+	a.vip.caretTrial.sendSupported = tr != nil && tr.SupportsSendEffects()
 	a.markDirty()
 
 	go a.refreshConversationsOn(tr)
@@ -1353,6 +1355,9 @@ func (a *App) onTransportEvent(tr *client.Transport, name string, data json.RawM
 		// direct message someone sends) needs the list fetched to name it.
 		_, known := a.st.Conversations[me.Message.ConversationID]
 		isNew := a.st.InsertMessage(me.Message, active)
+		if name == protocol.EvMessage {
+			a.confirmSendFlight(me.Message, isNew)
+		}
 		if !known && name == protocol.EvMessage {
 			go a.refreshConversationsOn(tr)
 		}
@@ -1576,7 +1581,7 @@ func (a *App) openLogin() {
 		a.ui.Login.Focus = views.LoginFocusUsername
 	}
 	a.ui.Login.ServerShown = a.cfg.Server
-	a.ui.Login.Err = ""
+	a.setInlineNotice(&a.ui.Login.Err, "")
 	a.ui.Login.Busy = false
 }
 

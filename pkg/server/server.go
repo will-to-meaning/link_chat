@@ -490,6 +490,7 @@ func (s *Server) handleHello(ctx context.Context, c *Conn, f protocol.Frame) {
 		ChannelUpdate: true,
 		VIPMembership: true,
 		CaretEffects:  true,
+		SendEffects:   true,
 	})
 	c.enqueueMust(ack, err)
 }

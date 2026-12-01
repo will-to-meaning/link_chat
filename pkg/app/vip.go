@@ -88,11 +88,6 @@ func (a *App) vipLocked(key, value string) bool {
 	return protocol.SettingRequiresVIP(key, value) && !a.vipActive()
 }
 
-func (a *App) showVIPRequired() {
-	a.setStatus(i18n.VIPRequired.Get(a.lang), true)
-	a.statusUntil = nowTime().Add(statusLife)
-}
-
 func (a *App) resetVIPLocked() {
 	a.vip = vipState{}
 	a.fallbackVIPSettingsLocked()
@@ -107,6 +102,9 @@ func (a *App) fallbackVIPSettingsLocked() {
 	}
 	if protocol.IsVIPCaretEffect(a.cfg.CaretEffect) {
 		a.cfg.CaretEffect = protocol.CaretEffectNone
+	}
+	if protocol.IsVIPSendEffect(a.cfg.SendEffect) {
+		a.cfg.SendEffect = protocol.SendEffectNone
 	}
 	if protocol.SettingRequiresVIP("theme", a.st.ThemeName) {
 		a.cfg.Theme = theme.DefaultName
@@ -232,7 +230,7 @@ func (a *App) saveVIPSetting(key, value string) {
 			a.setStatus(i18n.SetSaved.Get(a.lang), false)
 		} else if err == nil && errorCode(frame) == protocol.CodeVIPRequired {
 			a.acceptVIPLocked(protocol.VIPStatus{})
-			a.showVIPRequired()
+			a.setStatus(i18n.VIPRequired.Get(a.lang), true)
 		} else {
 			a.setStatus(i18n.SettingsNotSynced.Get(a.lang), true)
 		}
@@ -301,25 +299,26 @@ func (a *App) handleRedeemKey(ev *tcell.EventKey) {
 		r := ev.Rune()
 		if len(form.code) < 32 && (r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
 			form.code += string(r)
-			form.message = ""
+			a.setInlineNotice(&form.message, "")
 		}
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
 		if len(form.code) > 0 {
 			form.code = form.code[:len(form.code)-1]
-			form.message = ""
+			a.setInlineNotice(&form.message, "")
 		}
 	case tcell.KeyCtrlU:
-		form.code, form.message = "", ""
+		form.code = ""
+		a.setInlineNotice(&form.message, "")
 	case tcell.KeyEnter:
 		if len(form.code) != 32 {
 			form.failed = true
-			form.message = i18n.VIPCodeInvalid.Get(a.lang)
+			a.setInlineNotice(&form.message, i18n.VIPCodeInvalid.Get(a.lang))
 			return
 		}
 		tr := a.tr.Load()
 		if tr == nil || a.st.State != client.StateReady || !a.vip.supported {
 			form.failed = true
-			form.message = a.vipLabel()
+			a.setInlineNotice(&form.message, a.vipLabel())
 			return
 		}
 		form.busy = true
@@ -344,15 +343,15 @@ func (a *App) redeemVIP(tr *client.Transport, form *redeemState, ticket uint64, 
 			switch {
 			case result.GrantedExpiresAt <= result.VIP.ServerTime:
 				form.failed = true
-				form.message = fmt.Sprintf(i18n.VIPRedeemAlreadyExpired.Get(a.lang), expires)
+				a.setInlineNotice(&form.message, fmt.Sprintf(i18n.VIPRedeemAlreadyExpired.Get(a.lang), expires))
 			case result.AlreadyRedeemed || !result.VIP.Active:
 				form.failed = true
-				form.message = i18n.VIPRedeemAlreadyUsed.Get(a.lang)
+				a.setInlineNotice(&form.message, i18n.VIPRedeemAlreadyUsed.Get(a.lang))
 			default:
 				form.message = fmt.Sprintf(i18n.VIPRedeemSuccess.Get(a.lang), vipDurationLabel(result.Seconds, a.lang), expires)
 			}
 		} else {
-			form.message = vipRedeemError(frame, a.lang)
+			a.setInlineNotice(&form.message, vipRedeemError(frame, a.lang))
 		}
 		a.markDirty()
 	}

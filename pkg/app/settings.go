@@ -35,8 +35,8 @@ func (a *App) choiceValues(id views.SettingID) []string {
 		return TimeFormats
 	case views.SetComposeKeys:
 		return []string{composeCtrlEnterSend, composeEnterSend}
-	case views.SetCaretEffect:
-		return protocol.SettingChoices(protocol.CaretEffectKey)
+	case views.SetCaretEffect, views.SetSendEffect:
+		return protocol.SettingChoices(settingKey(id))
 	case views.SetLanguage:
 		return []string{string(i18n.ZH), string(i18n.EN)}
 	case views.SetMsgBorder, views.SetMsgTime:
@@ -109,6 +109,8 @@ func (a *App) valueLabel(id views.SettingID, v string) string {
 		return i18n.KeyCtrlEnterSend.Get(a.lang)
 	case views.SetCaretEffect:
 		return caretEffectLabel(v).Get(a.lang)
+	case views.SetSendEffect:
+		return sendEffectLabel(v).Get(a.lang)
 	case views.SetLanguage:
 		return langName(i18n.Lang(v))
 	case views.SetMsgBorder, views.SetMsgTime:
@@ -160,6 +162,8 @@ func (a *App) currentValue(id views.SettingID) string {
 		return a.cfg.composeKeyMode()
 	case views.SetCaretEffect:
 		return a.effectiveCaretEffect(nowTime())
+	case views.SetSendEffect:
+		return a.effectiveSendEffect(nowTime())
 	case views.SetLanguage:
 		return string(a.lang)
 	case views.SetMsgBorder:
@@ -202,8 +206,8 @@ func (a *App) settingText(id views.SettingID) string {
 		return a.st.ServerURL
 	case views.SetCredStore:
 		return credStoreName(a.creds, a.lang)
-	case views.SetCaretEffect:
-		return a.caretEffectSettingText()
+	case views.SetCaretEffect, views.SetSendEffect:
+		return a.effectSettingText(id)
 	}
 	return a.valueLabel(id, a.currentValue(id))
 }
@@ -290,7 +294,7 @@ func (a *App) handleSettingsPageKey(ev *tcell.EventKey) {
 }
 
 func (a *App) commitSettingChoice(id views.SettingID, value string) {
-	if id == views.SetCaretEffect && a.commitCaretTrialChoice(value) {
+	if (id == views.SetCaretEffect || id == views.SetSendEffect) && a.commitEffectTrialChoice(id, value) {
 		return
 	}
 	key := settingKey(id)
@@ -304,7 +308,7 @@ func (a *App) commitSettingChoice(id views.SettingID, value string) {
 		return
 	}
 	if locked {
-		a.showVIPRequired()
+		a.setStatus(i18n.VIPRequired.Get(a.lang), true)
 		return
 	}
 	a.uploadSettings(a.applySetting(id, value))

@@ -43,6 +43,7 @@ func TestSettingsCatalogIsComplete(t *testing.T) {
 		SetBubbleWidth: SettingChoice, SetDensity: SettingChoice, SetTimeFormat: SettingChoice,
 		SetComposeKeys: SettingChoice,
 		SetCaretEffect: SettingChoice,
+		SetSendEffect:  SettingChoice,
 		SetLanguage:    SettingChoice,
 		SetMsgBorder:   SettingChoice, SetMsgTime: SettingChoice,
 		SetSelfText: SettingChoice, SetOtherText: SettingChoice,

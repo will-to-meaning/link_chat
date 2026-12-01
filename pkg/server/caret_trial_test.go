@@ -14,12 +14,14 @@ func TestCaretTrialIsAccountWideAndDoesNotUnlockPermanentSetting(t *testing.T) {
 	hs, server := testServerWith(t, nil, io.Discard)
 	first := dial(t, hs)
 	user := first.register("caret_tester", pw).User
-	patch := protocol.SettingsPutReq{Settings: protocol.Settings{protocol.CaretEffectKey: "ripple"}}
+	patch := protocol.SettingsPutReq{Settings: protocol.Settings{
+		protocol.CaretEffectKey: "ripple", protocol.SendEffectKey: protocol.SendArc,
+	}}
 	first.callErr(protocol.OpSettingsPut, patch, protocol.CodeVIPRequired)
 	first.callErr(protocol.OpCaretTrial, protocol.CaretTrialRequest{Effect: "bad"}, protocol.CodeInvalidArgument)
 
 	first.send(mustFrame(protocol.NewReq("trial-a", protocol.OpCaretTrial, protocol.CaretTrialRequest{Effect: "ripple"})))
-	first.send(mustFrame(protocol.NewReq("trial-b", protocol.OpCaretTrial, protocol.CaretTrialRequest{Effect: "star"})))
+	first.send(mustFrame(protocol.NewReq("trial-b", protocol.OpCaretTrial, protocol.CaretTrialRequest{Effect: protocol.SendTeleport})))
 	results := map[string]protocol.CaretTrialStatus{}
 	for len(results) < 2 {
 		frame := first.recv()
@@ -52,7 +54,7 @@ func TestCaretTrialIsAccountWideAndDoesNotUnlockPermanentSetting(t *testing.T) {
 	}
 	var saved protocol.SettingsRes
 	second.callOK(protocol.OpSettingsPut, patch, &saved)
-	if saved.Settings[protocol.CaretEffectKey] != "ripple" {
+	if saved.Settings[protocol.CaretEffectKey] != "ripple" || saved.Settings[protocol.SendEffectKey] != protocol.SendArc {
 		t.Fatalf("VIP selection did not persist: %+v", saved.Settings)
 	}
 }

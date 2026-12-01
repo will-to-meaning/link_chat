@@ -45,7 +45,8 @@ const (
 
 // Item is one thing in the conversation, with its geometry worked out.
 type Item struct {
-	Kind ItemKind
+	Kind      ItemKind
+	MessageID string
 	// Side is which edge a bubble or name sits against. Unused for centred items.
 	Side Side
 	// X is the item's left edge relative to the conversation area; W its width.
@@ -315,7 +316,7 @@ func bubbleItem(msg *protocol.Message, side Side, own bool, width int, boxed boo
 		}
 	}
 
-	it := Item{Kind: ItemBubble, Side: side, X: x, W: w, Lines: lines, Own: own, Boxed: boxed,
+	it := Item{Kind: ItemBubble, MessageID: msg.ID, Side: side, X: x, W: w, Lines: lines, Own: own, Boxed: boxed,
 		TextColor: lay.OtherText, BorderColor: lay.OtherBorder}
 	if own {
 		it.TextColor, it.BorderColor = lay.SelfText, lay.SelfBorder

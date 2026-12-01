@@ -63,7 +63,9 @@ type animation struct {
 	exit *exit
 	// page is the page slide in progress when the sidebar's cursor moves, if
 	// any (see pageslide.go).
-	page *pageSlide
+	page         *pageSlide
+	pendingSends map[string]*sendFlight
+	sent         *sendFlight
 }
 
 // animated reports whether the user has animation switched on.
@@ -132,6 +134,9 @@ func (a *App) needsFrames(now time.Time) bool {
 func (a *App) frameDelay(now time.Time) (time.Duration, bool) {
 	if !a.animated() {
 		return 0, false
+	}
+	if a.sendFlightMoving(now) || a.choosingSendEffect() {
+		return 16 * time.Millisecond, true
 	}
 	if a.smoothFrames(now) {
 		return frameInterval, true

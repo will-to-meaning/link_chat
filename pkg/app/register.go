@@ -105,7 +105,7 @@ func (a *App) handleRegisterKey(ctx context.Context, ev *tcell.EventKey) {
 		case 3:
 			m.Answer += string(r)
 		}
-		m.Err = ""
+		a.setInlineNotice(&m.Err, "")
 	}
 }
 
@@ -141,29 +141,29 @@ func (a *App) submitRegister(ctx context.Context) {
 	// wasted latency, and it must not spend a rate-limit token.
 	switch {
 	case user == "":
-		m.Err = i18n.RegRequired.Get(a.lang)
+		a.setInlineNotice(&m.Err, i18n.RegRequired.Get(a.lang))
 		m.Field = 0
 		a.markDirty()
 		return
 	case m.Password == "":
-		m.Err = i18n.RegRequired.Get(a.lang)
+		a.setInlineNotice(&m.Err, i18n.RegRequired.Get(a.lang))
 		m.Field = 1
 		a.markDirty()
 		return
 	case question == "":
-		m.Err = i18n.RegRequired.Get(a.lang)
+		a.setInlineNotice(&m.Err, i18n.RegRequired.Get(a.lang))
 		m.Field = 2
 		a.markDirty()
 		return
 	case answer == "":
-		m.Err = i18n.RegRequired.Get(a.lang)
+		a.setInlineNotice(&m.Err, i18n.RegRequired.Get(a.lang))
 		m.Field = 3
 		a.markDirty()
 		return
 	}
 
 	m.Busy = true
-	m.Err = ""
+	a.setInlineNotice(&m.Err, "")
 	a.markDirty()
 
 	pass := m.Password
@@ -193,7 +193,7 @@ func (a *App) submitRegister(ctx context.Context) {
 				return
 			}
 			a.ui.Register.Busy = false
-			a.ui.Register.Err = i18n.ErrText(code, "").Get(a.lang)
+			a.setInlineNotice(&a.ui.Register.Err, i18n.ErrText(code, "").Get(a.lang))
 			switch code {
 			case protocol.CodeUsernameTaken, protocol.CodeInvalidUsername:
 				a.ui.Register.Field = 0
@@ -227,7 +227,7 @@ func (a *App) failRegister(tr *client.Transport, msg string) {
 		return
 	}
 	a.ui.Register.Busy = false
-	a.ui.Register.Err = msg
+	a.setInlineNotice(&a.ui.Register.Err, msg)
 	a.mu.Unlock()
 	a.markDirty()
 }
@@ -267,12 +267,12 @@ func (a *App) handleRecoverKey(ctx context.Context, ev *tcell.EventKey) {
 		case views.RecoverStepAnswer:
 			m.Step = views.RecoverStepUsername
 			m.Answer = ""
-			m.Err = ""
+			a.setInlineNotice(&m.Err, "")
 		case views.RecoverStepPassword:
 			m.Step = views.RecoverStepAnswer
 			m.NewPass = ""
 			m.Confirm = ""
-			m.Err = ""
+			a.setInlineNotice(&m.Err, "")
 		}
 		a.markDirty()
 		return
@@ -309,7 +309,7 @@ func (a *App) handleRecoverKey(ctx context.Context, ev *tcell.EventKey) {
 				m.Confirm += string(r)
 			}
 		}
-		m.Err = ""
+		a.setInlineNotice(&m.Err, "")
 	}
 }
 
@@ -353,12 +353,12 @@ func (a *App) recoverAskQuestion(ctx context.Context) {
 	m := &a.ui.Recover
 	user := strings.TrimSpace(m.Username)
 	if user == "" {
-		m.Err = i18n.LoginUsername.Get(a.lang)
+		a.setInlineNotice(&m.Err, i18n.LoginUsername.Get(a.lang))
 		a.markDirty()
 		return
 	}
 	m.Busy = true
-	m.Err = ""
+	a.setInlineNotice(&m.Err, "")
 	a.markDirty()
 
 	server, attempt := normaliseServerURL(a.cfg.Server), a.authAttempt.Add(1)
@@ -385,9 +385,9 @@ func (a *App) recoverAskQuestion(ctx context.Context) {
 			// "Cannot recover" keeps the user on step one with an explanation,
 			// because retyping the username is the only fix available
 			// (spec tui-chat-client / 用户名不可找回).
-			a.ui.Recover.Err = i18n.RecoverCannot.Get(a.lang)
+			a.setInlineNotice(&a.ui.Recover.Err, i18n.RecoverCannot.Get(a.lang))
 			if code == protocol.CodeRateLimited {
-				a.ui.Recover.Err = i18n.ErrText(code, "").Get(a.lang)
+				a.setInlineNotice(&a.ui.Recover.Err, i18n.ErrText(code, "").Get(a.lang))
 			}
 			a.mu.Unlock()
 			a.markDirty()
@@ -414,13 +414,13 @@ func (a *App) recoverAskQuestion(ctx context.Context) {
 func (a *App) recoverVerify(ctx context.Context) {
 	m := &a.ui.Recover
 	if strings.TrimSpace(m.Answer) == "" {
-		m.Err = i18n.RegRequired.Get(a.lang)
+		a.setInlineNotice(&m.Err, i18n.RegRequired.Get(a.lang))
 		a.markDirty()
 		return
 	}
 	user, answer := strings.TrimSpace(m.Username), m.Answer
 	m.Busy = true
-	m.Err = ""
+	a.setInlineNotice(&m.Err, "")
 	a.markDirty()
 
 	tr := a.tr.Load()
@@ -444,13 +444,13 @@ func (a *App) recoverVerify(ctx context.Context) {
 			a.ui.Recover.Busy = false
 			switch code {
 			case protocol.CodeSecurityAnswerWrong:
-				a.ui.Recover.Err = i18n.ErrText(code, "").Get(a.lang)
+				a.setInlineNotice(&a.ui.Recover.Err, i18n.ErrText(code, "").Get(a.lang))
 				a.ui.Recover.Answer = ""
 			case protocol.CodeCannotRecover:
-				a.ui.Recover.Err = i18n.RecoverCannot.Get(a.lang)
+				a.setInlineNotice(&a.ui.Recover.Err, i18n.RecoverCannot.Get(a.lang))
 				a.ui.Recover.Step = views.RecoverStepUsername
 			default:
-				a.ui.Recover.Err = i18n.ErrText(code, "").Get(a.lang)
+				a.setInlineNotice(&a.ui.Recover.Err, i18n.ErrText(code, "").Get(a.lang))
 			}
 			a.mu.Unlock()
 			a.markDirty()
@@ -479,13 +479,13 @@ func (a *App) recoverReset(ctx context.Context) {
 	// rate-limit token and a round trip
 	// (spec tui-chat-client / 两次输入不一致).
 	if m.NewPass != m.Confirm {
-		m.Err = i18n.RecoverMismatch.Get(a.lang)
+		a.setInlineNotice(&m.Err, i18n.RecoverMismatch.Get(a.lang))
 		m.Field = 1
 		a.markDirty()
 		return
 	}
 	if msg := m.NewPass; msg == "" {
-		m.Err = i18n.RegRequired.Get(a.lang)
+		a.setInlineNotice(&m.Err, i18n.RegRequired.Get(a.lang))
 		m.Field = 0
 		a.markDirty()
 		return
@@ -493,7 +493,7 @@ func (a *App) recoverReset(ctx context.Context) {
 	token := m.ResetToken
 	newPass := m.NewPass
 	m.Busy = true
-	m.Err = ""
+	a.setInlineNotice(&m.Err, "")
 	a.markDirty()
 
 	tr := a.tr.Load()
@@ -522,15 +522,15 @@ func (a *App) recoverReset(ctx context.Context) {
 				a.ui.Recover = views.RecoverModel{
 					Step:     views.RecoverStepUsername,
 					Username: a.ui.Recover.Username,
-					Err:      i18n.RecoverExpired.Get(a.lang),
 				}
+				a.setInlineNotice(&a.ui.Recover.Err, i18n.RecoverExpired.Get(a.lang))
 			case protocol.CodeWeakPassword:
-				a.ui.Recover.Err = i18n.ErrText(code, "").Get(a.lang)
+				a.setInlineNotice(&a.ui.Recover.Err, i18n.ErrText(code, "").Get(a.lang))
 				a.ui.Recover.Field = 0
 				a.ui.Recover.NewPass = ""
 				a.ui.Recover.Confirm = ""
 			default:
-				a.ui.Recover.Err = i18n.ErrText(code, "").Get(a.lang)
+				a.setInlineNotice(&a.ui.Recover.Err, i18n.ErrText(code, "").Get(a.lang))
 			}
 			a.mu.Unlock()
 			a.markDirty()
@@ -559,7 +559,7 @@ func (a *App) failRecover(tr *client.Transport, msg string) {
 		return
 	}
 	a.ui.Recover.Busy = false
-	a.ui.Recover.Err = msg
+	a.setInlineNotice(&a.ui.Recover.Err, msg)
 	a.mu.Unlock()
 	a.markDirty()
 }

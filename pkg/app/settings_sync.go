@@ -76,6 +76,9 @@ func (a *App) syncSettingsOn(tr *client.Transport) {
 		if tr != nil && !tr.SupportsCaretEffects() {
 			delete(local, protocol.CaretEffectKey)
 		}
+		if tr != nil && !tr.SupportsSendEffects() {
+			delete(local, protocol.SendEffectKey)
+		}
 		for k, v := range local {
 			if protocol.SettingRequiresVIP(k, v) && !a.vipActive() {
 				delete(local, k)

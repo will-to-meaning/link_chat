@@ -124,19 +124,8 @@ func (v Composer) renderInput(s tcell.Screen, r, inner widget.Rect, m ComposerMo
 
 	// Wrap the draft across the box. Cursor placement is computed on the same
 	// wrapped grid, so typing past the first line keeps the caret visible.
-	lines := layout.Wrap(string(m.Input), textW)
-	caretLine, caretCol := cursorPosition(lines, m.Input, m.Cursor)
-	if focused && m.Cursor == len(m.Input) && caretCol >= textW {
-		lines = append(lines, "")
-		caretLine, caretCol = len(lines)-1, 0
-	}
-
-	// Scroll so the caret's line is inside the box.
 	h := inner.H
-	start := 0
-	if caretLine >= h {
-		start = caretLine - h + 1
-	}
+	lines, caretLine, caretCol, start := composerDraftWindow(m.Input, m.Cursor, textW, h, focused)
 	for i := start; i < len(lines) && i-start < h; i++ {
 		ic.Text(textX, i-start, lines[i], v.T.Body())
 	}
@@ -189,6 +178,16 @@ func (v Composer) renderInput(s tcell.Screen, r, inner widget.Rect, m ComposerMo
 			lc.TextRight(0, txt, style)
 		}
 	}
+}
+
+func composerDraftWindow(input []rune, cursor, width, height int, focused bool) (lines []string, line, col, start int) {
+	lines = layout.Wrap(string(input), width)
+	line, col = cursorPosition(lines, input, cursor)
+	if focused && cursor == len(input) && col >= width {
+		lines = append(lines, "")
+		line, col = len(lines)-1, 0
+	}
+	return lines, line, col, max(0, line-height+1)
 }
 
 func (v Composer) drawCaret(c *widget.Canvas, x, y int, onText bool, m ComposerModel) {

@@ -173,7 +173,7 @@ func TestPreviewDrawsWhatTheTranscriptWould(t *testing.T) {
 	items := LayoutMessagesWith(cv.Messages, width-4, previewMe, cv.Messages[1].CreatedAt, i18n.ZH, DefaultLayout)
 	pr := widget.Rect{X: 2, Y: 2, W: width, H: TotalHeight(items) + 4}
 	s := newScreen(t, 60, 20)
-	MiniPreview{T: toks()}.Render(s, pr, DefaultLayout, i18n.ZH, CaretEffectModel{}, false)
+	MiniPreview{T: toks()}.Render(s, pr, DefaultLayout, i18n.ZH, CaretEffectModel{}, false, nil)
 	s.Show()
 
 	inner := widget.Rect{X: pr.X + 2, Y: pr.Y + 1, W: pr.W - 4, H: pr.H - 4}

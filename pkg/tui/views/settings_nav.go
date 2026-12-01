@@ -48,6 +48,7 @@ const (
 	SetWheelKey
 	SetComposeKeys
 	SetCaretEffect
+	SetSendEffect
 )
 
 // SettingsItem is one line of a category.
@@ -95,6 +96,7 @@ var SettingsCatalog = []SettingsBlock{
 			{SetTimeFormat, SettingChoice, i18n.SetTimeFormat},
 			{SetComposeKeys, SettingChoice, i18n.SetComposeKeys},
 			{SetCaretEffect, SettingChoice, i18n.SetCaretEffect},
+			{SetSendEffect, SettingChoice, i18n.SetSendEffect},
 		}},
 		{Title: i18n.SetMsgStyle, Preview: true, Items: []SettingsItem{
 			{SetMsgBorder, SettingChoice, i18n.SetMsgBorder},

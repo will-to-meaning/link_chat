@@ -49,6 +49,7 @@ type TranscriptModel struct {
 	NameInFlight bool
 	// Layout is the user's chat settings. The zero value means the defaults.
 	Layout Layout
+	Flight *MessageFlight
 }
 
 // Render draws the transcript and returns the total number of rendered lines,
@@ -132,6 +133,9 @@ func (v Transcript) Render(s tcell.Screen, r widget.Rect, m TranscriptModel, lan
 	}
 
 	v.drawWindow(s, view, items, start)
+	if m.Flight != nil {
+		m.Flight.findDestinations(s, view, items, start)
+	}
 
 	// New-message hint: offered, never forced. Yanking someone out of history
 	// because a message arrived is the rudest thing a chat client can do

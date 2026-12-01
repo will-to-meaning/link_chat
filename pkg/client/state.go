@@ -41,9 +41,10 @@ type Conversation struct {
 
 // FailedSend keeps an unsuccessful send separate from a newer draft.
 type FailedSend struct {
-	Request  protocol.SendMessageReq
-	Code     string
-	Restored bool
+	Request     protocol.SendMessageReq
+	Code        string
+	Restored    bool
+	NoticeUntil time.Time
 }
 
 // Preview is the one-line text shown next to a conversation in the list.

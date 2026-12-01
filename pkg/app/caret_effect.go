@@ -11,11 +11,12 @@ import (
 )
 
 type caretTrialState struct {
-	supported bool
-	busy      bool
-	status    protocol.CaretTrialStatus
-	until     time.Time
-	reset     time.Time
+	supported     bool
+	sendSupported bool
+	busy          bool
+	status        protocol.CaretTrialStatus
+	until         time.Time
+	reset         time.Time
 }
 
 func caretEffectLabel(effect string) i18n.T {
@@ -26,24 +27,51 @@ func caretEffectLabel(effect string) i18n.T {
 }
 
 func (a *App) effectiveCaretEffect(now time.Time) string {
+	return a.effectiveChatEffect(now, protocol.CaretEffectKey, a.cfg.CaretEffect, a.vip.caretTrial.supported)
+}
+
+func (a *App) effectiveSendEffect(now time.Time) string {
+	return a.effectiveChatEffect(now, protocol.SendEffectKey, a.cfg.SendEffect, a.vip.caretTrial.sendSupported)
+}
+
+func (a *App) effectiveChatEffect(now time.Time, key, saved string, supported bool) string {
 	trial := &a.vip.caretTrial
-	if a.st.State == client.StateReady && trial.supported {
+	if a.st.State == client.StateReady && supported {
 		if a.vipActive() {
-			if protocol.IsVIPCaretEffect(a.cfg.CaretEffect) {
-				return a.cfg.CaretEffect
+			if protocol.SettingRequiresVIP(key, saved) {
+				return saved
 			}
-		} else if now.Before(trial.until) && protocol.IsVIPCaretEffect(trial.status.Effect) {
+		} else if now.Before(trial.until) && protocol.SettingRequiresVIP(key, trial.status.Effect) {
 			return trial.status.Effect
 		}
 	}
 	return protocol.CaretEffectNone
 }
 
-func (a *App) caretEffectSettingText() string {
+func sendEffectLabel(effect string) i18n.T {
+	switch effect {
+	case protocol.SendScatter:
+		return i18n.SendEffectScatter
+	case protocol.SendArc:
+		return i18n.SendEffectArc
+	case protocol.SendTeleport:
+		return i18n.SendEffectTeleport
+	}
+	return i18n.SendEffectOriginal
+}
+
+func (a *App) supportsEffect(id views.SettingID) bool {
+	if id == views.SetSendEffect {
+		return a.vip.caretTrial.sendSupported
+	}
+	return a.vip.caretTrial.supported
+}
+
+func (a *App) effectSettingText(id views.SettingID) string {
 	now := nowTime()
-	name := a.effectiveCaretEffect(now)
-	label := caretEffectLabel(name).Get(a.lang)
-	if a.st.State != client.StateReady || !a.vip.caretTrial.supported || a.vipActive() {
+	name := a.currentValue(id)
+	label := a.valueLabel(id, name)
+	if a.st.State != client.StateReady || !a.supportsEffect(id) || a.vipActive() {
 		return label
 	}
 	if name != protocol.CaretEffectNone {
@@ -58,7 +86,7 @@ func (a *App) caretEffectSettingText() string {
 
 func (a *App) acceptCaretTrial(status protocol.CaretTrialStatus) {
 	trial := &a.vip.caretTrial
-	if !trial.supported || status.Revision < trial.status.Revision ||
+	if (!trial.supported && !trial.sendSupported) || status.Revision < trial.status.Revision ||
 		status.Revision == trial.status.Revision && status.ServerTime < trial.status.ServerTime {
 		return
 	}
@@ -74,14 +102,14 @@ func (a *App) acceptCaretTrial(status protocol.CaretTrialStatus) {
 }
 
 func (a *App) refreshCaretTrial(tr *client.Transport) {
-	if tr != nil && tr.SupportsCaretEffects() {
+	if tr != nil && (tr.SupportsCaretEffects() || tr.SupportsSendEffects()) {
 		a.requestCaretTrial(tr, "")
 	}
 }
 
-// commitCaretTrialChoice handles trial choices. VIP selections use the normal
+// commitEffectTrialChoice handles trial choices. VIP selections use the normal
 // account settings save path.
-func (a *App) commitCaretTrialChoice(effect string) bool {
+func (a *App) commitEffectTrialChoice(id views.SettingID, effect string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	tr := a.tr.Load()
@@ -89,7 +117,7 @@ func (a *App) commitCaretTrialChoice(effect string) bool {
 		a.setStatus(i18n.CaretEffectOffline.Get(a.lang), true)
 		return true
 	}
-	if !a.vip.caretTrial.supported {
+	if !a.supportsEffect(id) {
 		a.setStatus(i18n.CaretEffectOldServer.Get(a.lang), true)
 		return true
 	}
@@ -118,7 +146,7 @@ func (a *App) requestCaretTrial(tr *client.Transport, effect string) {
 		return
 	}
 	defer a.mu.Unlock()
-	if a.st.State != client.StateReady || !a.vip.caretTrial.supported {
+	if a.st.State != client.StateReady || (!a.vip.caretTrial.supported && !a.vip.caretTrial.sendSupported) {
 		return
 	}
 	if effect != "" {
@@ -135,14 +163,23 @@ func (a *App) requestCaretTrial(tr *client.Transport, effect string) {
 	if effect == "" {
 		return
 	}
-	active := a.effectiveCaretEffect(nowTime())
+	active := protocol.CaretEffectNone
+	if nowTime().Before(a.vip.caretTrial.until) {
+		active = a.vip.caretTrial.status.Effect
+	}
+	label := func(name string) string {
+		if protocol.IsVIPSendEffect(name) {
+			return sendEffectLabel(name).Get(a.lang)
+		}
+		return caretEffectLabel(name).Get(a.lang)
+	}
 	switch {
 	case effect == protocol.CaretEffectNone:
 		a.setStatus(i18n.CaretTrialEnded.Get(a.lang), false)
 	case active == effect:
-		a.setStatus(fmt.Sprintf(i18n.CaretTrialStarted.Get(a.lang), caretEffectLabel(effect).Get(a.lang)), false)
+		a.setStatus(fmt.Sprintf(i18n.CaretTrialStarted.Get(a.lang), label(effect)), false)
 	case active != protocol.CaretEffectNone:
-		a.setStatus(fmt.Sprintf(i18n.CaretTrialAnother.Get(a.lang), caretEffectLabel(active).Get(a.lang)), true)
+		a.setStatus(fmt.Sprintf(i18n.CaretTrialAnother.Get(a.lang), label(active)), true)
 	default:
 		a.setStatus(i18n.CaretTrialUsed.Get(a.lang), true)
 	}

@@ -2,6 +2,11 @@ package i18n
 
 var (
 	SetCaretEffect       = T{"光标尾部动效", "Caret effects"}
+	SetSendEffect        = T{"发送动效", "Send effects"}
+	SendEffectOriginal   = T{"原版", "Original"}
+	SendEffectScatter    = T{"逐字飘飞", "Scatter"}
+	SendEffectArc        = T{"整段弧线", "Arc"}
+	SendEffectTeleport   = T{"逐字瞬移", "Teleport"}
 	CaretNone            = T{"无特效", "None"}
 	CaretSample          = T{"准备出发", "Ready to go"}
 	CaretTrialOffer      = T{"每天任选一款试用 5 分钟", "Try one style daily for 5 minutes"}
@@ -11,10 +16,10 @@ var (
 	CaretTrialUsed       = T{"今天的试用已使用，每天限一款", "Today's trial has been used. One style per day."}
 	CaretTrialUsedLabel  = T{"今日试用已使用", "Daily trial used"}
 	CaretTrialAnother    = T{"正在试用 %s，每天限一款", "Currently trying %s. One style per day."}
-	CaretEffectOffline   = T{"请连接服务器后再选择动效", "Connect to the server to choose a caret effect"}
-	CaretEffectOldServer = T{"当前服务器尚不支持光标动效", "This server does not support caret effects yet"}
+	CaretEffectOffline   = T{"请连接服务器后再选择动效", "Connect to the server to choose an effect"}
+	CaretEffectOldServer = T{"当前服务器尚不支持此动效", "This server does not support this effect yet"}
 	CaretTrialFailed     = T{"无法更新动效试用，请重试", "Could not update the effect trial. Try again."}
-	VIPCaretEffectPerk   = T{"光标尾部动效 · VIP 可使用全部 9 款。普通账号每天任选一款试用 5 分钟。", "Caret effects · VIP unlocks all 9 styles. Standard accounts can try one style per day for 5 minutes."}
+	VIPCaretEffectPerk   = T{"聊天动效 · VIP 可选 9 款光标动效和 3 款发送动效。普通账号每天从两类中任选一款，试用 5 分钟。", "Chat effects · VIP can choose from 9 caret effects and 3 send effects. Standard accounts can try one style across both groups each day for 5 minutes."}
 )
 
 var CaretEffectNames = map[string]T{

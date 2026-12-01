@@ -554,6 +554,55 @@ func TestChatWheelPreviewsCaretEffectsInsideTheComposer(t *testing.T) {
 	}
 }
 
+func TestChatWheelOffersSendEffectsOverTheRealConversation(t *testing.T) {
+	a, ctx := newOpenKeyTestApp(t)
+	now := freezeClock(t, time.Unix(5000, 0))
+	a.settleFold()
+	a.st.RestoreInput("kept draft")
+	a.st.InputCursor = 2
+	room := a.st.Active()
+	a.handleKey(ctx, specialKey(tcell.KeyF1))
+	index := -1
+	for i, item := range a.ui.Wheel.Items {
+		if item.Setting == views.SetSendEffect {
+			index = i
+			break
+		}
+	}
+	if index == -1 {
+		t.Fatal("the chat wheel should offer send effects")
+	}
+	a.ui.Wheel.Sel = index
+	a.handleKey(ctx, specialKey(tcell.KeyEnter))
+	if sub := a.ui.Wheel.Sub; !sub.Open || sub.Setting != views.SetSendEffect {
+		t.Fatal("Enter should open the send effect choices")
+	}
+	turn(a, ctx, 1)
+	*now = now.Add(time.Second)
+	a.render()
+	s := a.scr.(tcell.SimulationScreen)
+	if screen := screenText(s); !strings.Contains(screen, "kept draft") ||
+		strings.Contains(screen, i18n.PreviewTitle.Get(a.lang)) {
+		t.Fatal("the chooser should show the real draft without a demo")
+	}
+	for _, want := range []string{protocol.SendScatter, protocol.SendArc, protocol.SendTeleport} {
+		candidate := a.choiceValues(views.SetSendEffect)[a.ui.Wheel.Sub.Sel]
+		if candidate != want {
+			t.Fatalf("expected the %s choice, got %s", want, candidate)
+		}
+		if a.effectiveSendEffect(*now) != protocol.SendEffectNone {
+			t.Fatal("browsing the effects changed the active preference")
+		}
+		if want != protocol.SendTeleport {
+			turn(a, ctx, 1)
+		}
+	}
+	a.handleKey(ctx, specialKey(tcell.KeyEscape))
+	if a.ui.Wheel.Sub.Open || a.st.InputText() != "kept draft" || a.st.InputCursor != 2 || len(room.Messages) != 0 {
+		t.Fatal("leaving the chooser changed the real conversation or its draft")
+	}
+}
+
 func TestCaretSettingsKeepPreviewBelowTheChoices(t *testing.T) {
 	a, _ := newOpenKeyTestApp(t)
 	now := freezeClock(t, time.Unix(5000, 0))

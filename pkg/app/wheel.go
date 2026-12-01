@@ -347,7 +347,7 @@ func (a *App) wheelLabels() []string {
 	out := make([]string, len(a.ui.Wheel.Items))
 	for i, it := range a.ui.Wheel.Items {
 		out[i] = it.Label.Get(a.lang)
-		if it.Setting == views.SetCaretEffect {
+		if it.Setting == views.SetCaretEffect || it.Setting == views.SetSendEffect {
 			out[i] += " · " + a.valueLabel(it.Setting, a.currentValue(it.Setting))
 		} else if it.Setting != noSetting {
 			out[i] += " · " + a.settingText(it.Setting)
@@ -420,7 +420,8 @@ func (a *App) renderWheel(content widget.Rect) {
 	} else {
 		labels = a.choiceLabels(sub.Setting)
 	}
-	if sub.Setting == views.SetCaretEffect && a.st.Focus == client.FocusInput && a.page() == client.PageConversation {
+	if (sub.Setting == views.SetCaretEffect || sub.Setting == views.SetSendEffect) &&
+		a.st.Focus == client.FocusInput && a.page() == client.PageConversation {
 		content = fanAreaAbove(content, w.anchor.Y)
 	}
 	// Keep the parent visible and still while the submenu has focus.
@@ -564,6 +565,7 @@ func chatSettings() []wheelItem {
 	return []wheelItem{
 		setting(views.SetComposeKeys, i18n.SetComposeKeys),
 		setting(views.SetCaretEffect, i18n.SetCaretEffect),
+		setting(views.SetSendEffect, i18n.SetSendEffect),
 		setting(views.SetBubbleWidth, i18n.SetBubbleWidth),
 		setting(views.SetDensity, i18n.SetDensity),
 		setting(views.SetTimeFormat, i18n.SetTimeFormat),

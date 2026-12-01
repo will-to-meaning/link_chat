@@ -115,7 +115,7 @@ func (a *App) handleLoginKey(ctx context.Context, ev *tcell.EventKey) {
 		default:
 			return
 		}
-		m.Err = ""
+		a.setInlineNotice(&m.Err, "")
 	}
 }
 
@@ -155,7 +155,7 @@ func (a *App) submitLogin(ctx context.Context) {
 	pass := m.Password
 
 	if user == "" {
-		m.Err = i18n.LoginUsername.Get(a.lang)
+		a.setInlineNotice(&m.Err, i18n.LoginUsername.Get(a.lang))
 		m.Focus = views.LoginFocusUsername
 		a.markDirty()
 		return
@@ -163,7 +163,7 @@ func (a *App) submitLogin(ctx context.Context) {
 	// A remembered login needs no password: the saved session stands in for it.
 	// Only an ordinary login insists on one.
 	if !m.Remembered && pass == "" {
-		m.Err = i18n.LoginPassword.Get(a.lang)
+		a.setInlineNotice(&m.Err, i18n.LoginPassword.Get(a.lang))
 		m.Focus = views.LoginFocusPassword
 		a.markDirty()
 		return
@@ -174,13 +174,13 @@ func (a *App) submitLogin(ctx context.Context) {
 	// a bare host in the config file still connects.
 	server := normaliseServerURL(a.cfg.Server)
 	if server == "" {
-		m.Err = i18n.ServerDown.Get(a.lang)
+		a.setInlineNotice(&m.Err, i18n.ServerDown.Get(a.lang))
 		a.markDirty()
 		return
 	}
 
 	m.Busy = true
-	m.Err = ""
+	a.setInlineNotice(&m.Err, "")
 	a.st.ServerURL = server
 	a.markDirty()
 
@@ -199,7 +199,7 @@ func (a *App) submitLogin(ctx context.Context) {
 				msg = a.outdatedMessage()
 			}
 			a.ui.Login.Busy = false
-			a.ui.Login.Err = msg
+			a.setInlineNotice(&a.ui.Login.Err, msg)
 			a.mu.Unlock()
 			a.markDirty()
 			return
@@ -264,7 +264,7 @@ func (a *App) fallBackToPassword(tr *client.Transport, code string) {
 	a.ui.Login.Busy = false
 	a.ui.Login.Password = ""
 	a.ui.Login.Focus = views.LoginFocusPassword
-	a.ui.Login.Err = i18n.ErrText(code, "").Get(a.lang)
+	a.setInlineNotice(&a.ui.Login.Err, i18n.ErrText(code, "").Get(a.lang))
 	a.mu.Unlock()
 	a.markDirty()
 }
@@ -281,7 +281,7 @@ func (a *App) forgetSavedSession() {
 		return
 	}
 	m.Remembered = false
-	m.Err = ""
+	a.setInlineNotice(&m.Err, "")
 }
 
 // normaliseServerURL accepts a bare host, a host:port, or a full ws:// URL and
@@ -383,7 +383,7 @@ func (a *App) finishAuth(tr *client.Transport, f protocol.Frame, username string
 				msg = ""
 			}
 		}
-		a.ui.Login.Err = msg
+		a.setInlineNotice(&a.ui.Login.Err, msg)
 		// Put the caret where the fix belongs, so the user does not have to hunt
 		// for the field the server complained about.
 		if code == protocol.CodeUsernameTaken || code == protocol.CodeInvalidUsername {
@@ -407,7 +407,7 @@ func (a *App) finishAuth(tr *client.Transport, f protocol.Frame, username string
 		return
 	}
 	a.ui.Login.Busy = false
-	a.ui.Login.Err = ""
+	a.setInlineNotice(&a.ui.Login.Err, "")
 	a.completeSignInLocked(res, username)
 	a.mu.Unlock()
 }
@@ -417,7 +417,7 @@ func (a *App) failLogin(tr *client.Transport, msg string) {
 		return
 	}
 	a.ui.Login.Busy = false
-	a.ui.Login.Err = msg
+	a.setInlineNotice(&a.ui.Login.Err, msg)
 	a.mu.Unlock()
 	a.markDirty()
 }
@@ -491,7 +491,7 @@ func (a *App) handleNewPageKey(ctx context.Context, ev *tcell.EventKey) {
 		switch m.Field {
 		case views.ChannelVisibilityField:
 			m.Private = ev.Key() == tcell.KeyLeft
-			m.Err = ""
+			a.setInlineNotice(&m.Err, "")
 		case views.ChannelConfirmField, views.ChannelCancelField:
 			m.Field = views.ChannelConfirmField
 			if ev.Key() == tcell.KeyRight {
@@ -510,17 +510,17 @@ func (a *App) handleNewPageKey(ctx context.Context, ev *tcell.EventKey) {
 			_, size := utf8.DecodeLastRuneInString(*value)
 			*value = (*value)[:len(*value)-size]
 		}
-		m.Err = ""
+		a.setInlineNotice(&m.Err, "")
 		return
 	case tcell.KeyRune:
 		if m.Field == views.ChannelVisibilityField {
 			if ev.Rune() == ' ' {
 				m.Private = !m.Private
-				m.Err = ""
+				a.setInlineNotice(&m.Err, "")
 			}
 		} else if value != nil && ev.Rune() != 0 {
 			*value += string(ev.Rune())
-			m.Err = ""
+			a.setInlineNotice(&m.Err, "")
 		}
 	}
 }
@@ -531,7 +531,7 @@ func (a *App) submitPrompt(ctx context.Context, isChannel bool) {
 	tr := a.tr.Load()
 	if v == "" || tr == nil {
 		if isChannel && v == "" {
-			m.Err = i18n.ChannelNameRequired.Get(a.lang)
+			a.setInlineNotice(&m.Err, i18n.ChannelNameRequired.Get(a.lang))
 			m.Field = views.ChannelNameField
 		}
 		return
@@ -542,12 +542,12 @@ func (a *App) submitPrompt(ctx context.Context, isChannel bool) {
 	if isChannel {
 		topic := strings.TrimSpace(m.Topic)
 		if utf8.RuneCountInString(topic) > protocol.ChannelTopicMaxRunes {
-			m.Err = fmt.Sprintf(i18n.ChannelTopicLength.Get(a.lang), protocol.ChannelTopicMaxRunes)
+			a.setInlineNotice(&m.Err, fmt.Sprintf(i18n.ChannelTopicLength.Get(a.lang), protocol.ChannelTopicMaxRunes))
 			m.Field = views.ChannelTopicField
 			return
 		}
 		if strings.ContainsFunc(topic, unicode.IsControl) {
-			m.Err = i18n.ChannelTopicInvalid.Get(a.lang)
+			a.setInlineNotice(&m.Err, i18n.ChannelTopicInvalid.Get(a.lang))
 			m.Field = views.ChannelTopicField
 			return
 		}
@@ -653,7 +653,7 @@ func (a *App) openConversationForced(id string) {
 func (a *App) failPrompt(msg string) {
 	a.mu.Lock()
 	a.ui.NewPage.Busy = false
-	a.ui.NewPage.Err = msg
+	a.setInlineNotice(&a.ui.NewPage.Err, msg)
 	a.mu.Unlock()
 	a.markDirty()
 }

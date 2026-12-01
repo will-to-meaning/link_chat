@@ -6,11 +6,18 @@ const (
 	CaretEffectKey  = "caret_effect"
 	CaretEffectNone = "none"
 	OpCaretTrial    = "caret.trial"
+	SendEffectKey   = "send_effect"
+	SendEffectNone  = "none"
+	SendScatter     = "send_scatter"
+	SendArc         = "send_arc"
+	SendTeleport    = "send_teleport"
 )
 
 var caretVIPChoices = []string{"meteor", "aurora", "ripple", "star", "cruise", "voice", "wave", "rain", "heartbeat"}
+var sendVIPChoices = []string{SendScatter, SendArc, SendTeleport}
 
 func IsVIPCaretEffect(effect string) bool { return slices.Contains(caretVIPChoices, effect) }
+func IsVIPSendEffect(effect string) bool  { return slices.Contains(sendVIPChoices, effect) }
 
 type CaretTrialRequest struct {
 	// Empty reads the trial. "none" ends it without restoring the allowance.

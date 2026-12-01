@@ -43,6 +43,7 @@ func (c Config) accountSettings() protocol.Settings {
 		"plaza":                 c.Plaza,
 		"wheel_key":             c.WheelKey,
 		protocol.CaretEffectKey: c.CaretEffect,
+		protocol.SendEffectKey:  c.SendEffect,
 	}.Normalize()
 }
 
@@ -64,6 +65,7 @@ func (c *Config) setAccountSettings(s protocol.Settings) {
 	c.Plaza = n["plaza"]
 	c.WheelKey = n["wheel_key"]
 	c.CaretEffect = n[protocol.CaretEffectKey]
+	c.SendEffect = n[protocol.SendEffectKey]
 }
 
 // cacheAccountSettings stores the settings in effect as name's cache.
@@ -137,6 +139,8 @@ func settingKey(id views.SettingID) string {
 		return "wheel_key"
 	case views.SetCaretEffect:
 		return protocol.CaretEffectKey
+	case views.SetSendEffect:
+		return protocol.SendEffectKey
 	}
 	return ""
 }
@@ -177,7 +181,7 @@ func (a *App) applyAccountSettings(s protocol.Settings) {
 // previewSetting puts a candidate in effect everywhere without saving or
 // uploading it, so the page shows what it would look like.
 func (a *App) previewSetting(key, v string) {
-	if key == "theme" || key == "self_text" || key == "other_text" || key == protocol.CaretEffectKey {
+	if key == "theme" || key == "self_text" || key == "other_text" || key == protocol.CaretEffectKey || key == protocol.SendEffectKey {
 		// These candidates are rendered directly from the wheel selection.
 		return
 	}
