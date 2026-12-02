@@ -13,16 +13,24 @@ import (
 // ---------- messages ----------
 
 const msgCols = `id, conversation_id, seq, author_id, body, client_msg_id, created_at, edited_at, deleted`
+const msgSelect = msgCols + `, (SELECT json_object('name', name, 'size', size, 'type', content_type, 'expires_at', expires_at)
+	FROM message_attachments WHERE message_id = messages.id AND messages.deleted = 0)`
 
 func scanMessage(r rowScanner) (Message, error) {
 	var m Message
 	var deleted int
+	var attachment sql.NullString
 	err := r.Scan(&m.ID, &m.ConversationID, &m.Seq, &m.AuthorID, &m.Body, &m.ClientMsgID,
-		&m.CreatedAt, &m.EditedAt, &deleted)
+		&m.CreatedAt, &m.EditedAt, &deleted, &attachment)
 	if err != nil {
 		return Message{}, mapErr(err)
 	}
 	m.Deleted = deleted != 0
+	if attachment.Valid {
+		if err := json.Unmarshal([]byte(attachment.String), &m.Attachment); err != nil {
+			return Message{}, err
+		}
+	}
 	return m, nil
 }
 
@@ -46,6 +54,17 @@ func collectMessages(rows *sql.Rows, err error) ([]Message, error) {
 // a crash can never consume a seq without its message and two concurrent sends
 // can never share one (spec message-delivery / 消息顺序保证).
 func (s *sqlStore) AppendMessage(msg Message) (Message, error) {
+	return s.appendMessage(msg, nil, 0)
+}
+
+func (s *sqlStore) AppendAttachmentMessage(msg Message, data []byte, quota int64) (Message, error) {
+	if msg.Attachment == nil || int64(len(data)) != msg.Attachment.Size {
+		return Message{}, errors.New("storage: invalid attachment")
+	}
+	return s.appendMessage(msg, data, quota)
+}
+
+func (s *sqlStore) appendMessage(msg Message, data []byte, quota int64) (Message, error) {
 	if msg.ID == "" {
 		return Message{}, errors.New("storage: message requires an id")
 	}
@@ -57,7 +76,7 @@ func (s *sqlStore) AppendMessage(msg Message) (Message, error) {
 		// Retry safety: a resend with the same client ID returns the stored row
 		// (spec message-delivery / 消息标识与幂等).
 		if msg.ClientMsgID != "" {
-			existing, err := scanMessage(tx.QueryRow(`SELECT `+msgCols+` FROM messages
+			existing, err := scanMessage(tx.QueryRow(`SELECT `+msgSelect+` FROM messages
 				WHERE conversation_id = ? AND author_id = ? AND client_msg_id = ?`,
 				msg.ConversationID, msg.AuthorID, msg.ClientMsgID))
 			if err == nil {
@@ -67,6 +86,29 @@ func (s *sqlStore) AppendMessage(msg Message) (Message, error) {
 			if err != ErrNotFound {
 				return err
 			}
+		}
+		if part := msg.Attachment; part != nil {
+			now := Now()
+			day := AttachmentDay(now)
+			total, err := attachmentUsage(tx, msg.AuthorID, day)
+			if err != nil {
+				return err
+			}
+			if total+part.Size > quota {
+				return ErrAttachmentQuota
+			}
+			hours, err := attachmentRetentionHours(tx)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO attachment_daily_usage (day, user_id, bytes) VALUES (?, ?, ?)
+				ON CONFLICT(day, user_id) DO UPDATE SET bytes = bytes + excluded.bytes`,
+				day, msg.AuthorID, part.Size); err != nil {
+				return err
+			}
+			attachment := *part
+			attachment.ExpiresAt = now + int64(hours)*3600000
+			msg.Attachment = &attachment
 		}
 		if err := tx.QueryRow(`INSERT INTO conversation_seq (conversation_id, next_seq) VALUES (?, 2)
 			ON CONFLICT(conversation_id) DO UPDATE SET next_seq = next_seq + 1
@@ -78,6 +120,14 @@ func (s *sqlStore) AppendMessage(msg Message) (Message, error) {
 			msg.CreatedAt, msg.EditedAt, boolInt(msg.Deleted)); err != nil {
 			return err
 		}
+		if part := msg.Attachment; part != nil {
+			if _, err := tx.Exec(`INSERT INTO message_attachments
+				(message_id, author_id, name, size, content_type, data, expires_at)
+				VALUES (?, ?, ?, ?, ?, COALESCE(?, X''), ?)`,
+				msg.ID, msg.AuthorID, part.Name, part.Size, part.Type, data, part.ExpiresAt); err != nil {
+				return err
+			}
+		}
 		out = msg
 		return nil
 	})
@@ -88,7 +138,14 @@ func (s *sqlStore) AppendMessage(msg Message) (Message, error) {
 }
 
 func (s *sqlStore) MessageByID(id string) (Message, error) {
-	return scanMessage(s.db.QueryRow(`SELECT `+msgCols+` FROM messages WHERE id = ?`, id))
+	return scanMessage(s.db.QueryRow(`SELECT `+msgSelect+` FROM messages WHERE id = ?`, id))
+}
+
+func (s *sqlStore) AttachmentData(messageID string) ([]byte, error) {
+	var data []byte
+	err := s.db.QueryRow(`SELECT data FROM message_attachments
+		WHERE message_id = ? AND purged = 0 AND expires_at > ?`, messageID, Now()).Scan(&data)
+	return data, mapErr(err)
 }
 
 func (s *sqlStore) LiveMessageCounts(today, minute int64) (int64, int64, error) {
@@ -110,7 +167,7 @@ func (s *sqlStore) MessagesBefore(conversationID string, beforeSeq int64, limit 
 		beforeSeq = 1 << 62
 	}
 	// One extra row tells whether an older page exists.
-	list, err := collectMessages(s.db.Query(`SELECT `+msgCols+` FROM messages
+	list, err := collectMessages(s.db.Query(`SELECT `+msgSelect+` FROM messages
 		WHERE conversation_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?`,
 		conversationID, beforeSeq, limit+1))
 	if err != nil {
@@ -131,7 +188,7 @@ func (s *sqlStore) MessagesAfter(conversationID string, afterSeq int64, limit in
 	if limit <= 0 {
 		limit = 50
 	}
-	list, err := collectMessages(s.db.Query(`SELECT `+msgCols+` FROM messages
+	list, err := collectMessages(s.db.Query(`SELECT `+msgSelect+` FROM messages
 		WHERE conversation_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?`,
 		conversationID, afterSeq, limit+1))
 	if err != nil || len(list) <= limit {
@@ -295,7 +352,7 @@ func (s *sqlStore) SearchMessagesContext(ctx context.Context, f SearchFilter, fr
 		args = append(args, from.At, from.At, from.ID)
 	}
 	args = append(args, limit+1)
-	list, err := collectMessages(s.db.QueryContext(ctx, `SELECT `+msgCols+` FROM messages WHERE `+
+	list, err := collectMessages(s.db.QueryContext(ctx, `SELECT `+msgSelect+` FROM messages WHERE `+
 		strings.Join(where, " AND ")+` ORDER BY created_at DESC, id DESC LIMIT ?`, args...))
 	if err != nil {
 		return SearchResult{}, err

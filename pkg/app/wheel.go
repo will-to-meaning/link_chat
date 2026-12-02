@@ -773,7 +773,13 @@ func (a *App) meRowItems() []wheelItem {
 func composerItems() []wheelItem {
 	return []wheelItem{
 		{Label: i18n.WheelSendMessage, Show: func(a *App) bool {
-			return ready(a) && !a.st.Muted(nowTime().UnixMilli()) && strings.TrimSpace(a.st.InputText()) != ""
+			if !ready(a) || a.st.Muted(nowTime().UnixMilli()) {
+				return false
+			}
+			if cv := a.st.Active(); cv != nil && cv.AttachmentDraft != nil {
+				return !cv.AttachmentDraft.Sending && a.attachmentsReady()
+			}
+			return strings.TrimSpace(a.st.InputText()) != ""
 		}, Run: (*App).sendCurrent},
 		{Label: i18n.WheelLatest, Show: func(a *App) bool { return a.ui.Scroll > 0 || a.st.PendingNewMessage }, Run: func(a *App, _ context.Context) {
 			a.ui.Scroll = 0
@@ -813,7 +819,8 @@ func (a *App) wheelItems() []wheelItem {
 		case client.PageEditChannel:
 			all = []wheelItem{{Label: i18n.Cancel, Show: func(a *App) bool { return !a.ui.NewPage.Busy }, Run: sendKey(tcell.KeyEscape)}}
 		case client.PageConversation:
-			all = append(composerItems(), chatSettings()...)
+			all = append(composerItems(), a.attachmentWheelItems()...)
+			all = append(all, chatSettings()...)
 			all = append(all, wheelItem{
 				Label: i18n.EditChannel, Show: (*App).canEditChannel,
 				Run: func(a *App, _ context.Context) { a.openChannelEditor() },

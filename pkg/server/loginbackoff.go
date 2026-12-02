@@ -199,21 +199,21 @@ func writeFileAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp*")
 	if err != nil {
-		return fmt.Errorf("login backoff: temp file: %w", err)
+		return fmt.Errorf("create temporary file: %w", err)
 	}
 	name := tmp.Name()
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		os.Remove(name)
-		return fmt.Errorf("login backoff: write: %w", err)
+		return fmt.Errorf("write temporary file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(name)
-		return fmt.Errorf("login backoff: close: %w", err)
+		return fmt.Errorf("close temporary file: %w", err)
 	}
 	if err := os.Rename(name, path); err != nil {
 		os.Remove(name)
-		return fmt.Errorf("login backoff: rename: %w", err)
+		return fmt.Errorf("replace file: %w", err)
 	}
 	return nil
 }

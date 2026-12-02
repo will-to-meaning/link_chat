@@ -54,6 +54,8 @@ type Item struct {
 	// Lines is the text. For a bubble it is the wrapped body, one entry per
 	// interior row; for a time, system or deleted line it holds the one line.
 	Lines []string
+	// AttachmentRows is the number of card rows at the end of Lines.
+	AttachmentRows int
 	// Own is true for the current user's messages.
 	Own bool
 	// Boxed is true when a bubble is drawn with a border. A very narrow area drops
@@ -128,6 +130,7 @@ type Layout struct {
 	// each side's text and border (see MessageColors); "" is the default.
 	SelfText, OtherText     string
 	SelfBorder, OtherBorder string
+	AttachmentMenuKey       string
 }
 
 // DefaultLayout is the layout with no settings changed.
@@ -225,7 +228,7 @@ func layoutMessages(msgs []protocol.Message, width int, userID string, now int64
 			}
 		}
 
-		out = append(out, bubbleItem(msg, side, own, width, boxed, lang, lay))
+		out = append(out, bubbleItem(msg, side, own, width, boxed, now, lang, lay))
 		prev = msg
 	}
 	return out
@@ -270,9 +273,31 @@ func maxTextWidth(width int, boxed bool, percent int) int {
 }
 
 // bubbleItem lays out one message.
-func bubbleItem(msg *protocol.Message, side Side, own bool, width int, boxed bool, lang i18n.Lang, lay Layout) Item {
+func bubbleItem(msg *protocol.Message, side Side, own bool, width int, boxed bool, now int64, lang i18n.Lang, lay Layout) Item {
 	textMax := maxTextWidth(width, boxed, lay.BubblePercent)
-	lines := layout.Wrap(msg.Body, textMax)
+	var lines []string
+	if msg.Body != "" {
+		lines = layout.Wrap(msg.Body, textMax)
+	}
+	var card []string
+	gutter := attachmentGutter(textMax)
+	if part := msg.Attachment; part != nil {
+		cardWidth := textMax - gutter
+		tag := i18n.AttachmentTag
+		if part.ImageExtension() != "" {
+			tag = i18n.AttachmentImageTag
+		}
+		title := tag.Get(lang) + " · " + AttachmentSize(part.Size)
+		if part.Expired(now) {
+			title = i18n.AttachmentExpired.Get(lang)
+		}
+		card = layout.Wrap(title, cardWidth)
+		card = append(card, layout.Wrap(part.Name, cardWidth)...)
+		if !own && !part.Expired(now) && lay.AttachmentMenuKey != "" {
+			card = append(card, layout.Wrap(lay.AttachmentMenuKey+" · "+i18n.AttachmentBrowse.Get(lang), cardWidth)...)
+		}
+		lines = append(lines, card...)
+	}
 	if len(lines) == 0 {
 		lines = []string{""}
 	}
@@ -280,10 +305,12 @@ func bubbleItem(msg *protocol.Message, side Side, own bool, width int, boxed boo
 	// The bubble is as wide as its longest line, so a short message gets a short
 	// bubble.
 	textW := 0
-	for _, ln := range lines {
-		if w := layout.StringWidth(ln); w > textW {
-			textW = w
+	for idx, ln := range lines {
+		width := layout.StringWidth(ln)
+		if idx >= len(lines)-len(card) {
+			width += gutter
 		}
+		textW = max(textW, width)
 	}
 
 	footer := ""
@@ -317,7 +344,7 @@ func bubbleItem(msg *protocol.Message, side Side, own bool, width int, boxed boo
 	}
 
 	it := Item{Kind: ItemBubble, MessageID: msg.ID, Side: side, X: x, W: w, Lines: lines, Own: own, Boxed: boxed,
-		TextColor: lay.OtherText, BorderColor: lay.OtherBorder}
+		TextColor: lay.OtherText, BorderColor: lay.OtherBorder, AttachmentRows: len(card)}
 	if own {
 		it.TextColor, it.BorderColor = lay.SelfText, lay.SelfBorder
 	}

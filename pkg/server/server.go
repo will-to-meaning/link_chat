@@ -35,12 +35,14 @@ type Server struct {
 	loginBackoff *loginBackoff
 	reqLimit     func() *rateLimiter
 	// Per-account limits on friend requests, posts, and likes plus comments.
-	friendLimit   *rateLimiter
-	postLimit     *rateLimiter
-	interactLimit *rateLimiter
-	redeemAccount *rateLimiter
-	redeemSource  *rateLimiter
-	vipUpdates    sync.Mutex
+	friendLimit     *rateLimiter
+	postLimit       *rateLimiter
+	interactLimit   *rateLimiter
+	redeemAccount   *rateLimiter
+	redeemSource    *rateLimiter
+	attachmentRate  *rateLimiter
+	attachmentSlots chan struct{}
+	vipUpdates      sync.Mutex
 
 	httpSrv *http.Server
 
@@ -58,6 +60,7 @@ type Server struct {
 	// events agree with visibility and membership changes.
 	channelMu     sync.Mutex
 	accountWrites sync.RWMutex
+	adminStartup  *adminStartup
 	simulation    simulationState
 	// Session locks order chat authentication and revocation for each account.
 	sessionLocks [64]sync.Mutex
@@ -91,6 +94,8 @@ func New(cfg Config, st storage.Storage, log *slog.Logger) *Server {
 	s.interactLimit = newRateLimiter(cfg.InteractionsPerMinute, time.Minute, time.Second, time.Minute)
 	s.redeemAccount = newRateLimiter(8, time.Minute, time.Second, time.Minute)
 	s.redeemSource = newRateLimiter(30, time.Minute, time.Second, time.Minute)
+	s.attachmentRate = newRateLimiter(30, time.Minute, time.Second, time.Minute)
+	s.attachmentSlots = make(chan struct{}, 8)
 	s.simulation.enabled.Store(cfg.SimulationEnabled)
 	return s
 }
@@ -100,6 +105,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", s.handleWS)
 	mux.HandleFunc("/healthz", s.handleHealth)
+	mux.HandleFunc("POST /attachments/{id}", s.uploadAttachment)
+	mux.HandleFunc("GET /attachments/{id}", s.downloadAttachment)
 	// With the console off, nothing under /admin/ is routed, so every path
 	// there is a plain 404 (spec admin-console / 后台入口).
 	if s.cfg.AdminEnabled {
@@ -112,14 +119,19 @@ func (s *Server) Handler() http.Handler {
 // ListenAndServe runs until ctx is cancelled, then shuts down gracefully.
 func (s *Server) ListenAndServe(ctx context.Context) error {
 	expirations, stopExpirations := context.WithCancel(ctx)
-	expirationsDone := make(chan struct{})
+	var expirationJobs sync.WaitGroup
+	expirationJobs.Add(2)
 	go func() {
-		defer close(expirationsDone)
+		defer expirationJobs.Done()
 		s.watchSanctionExpirations(expirations)
+	}()
+	go func() {
+		defer expirationJobs.Done()
+		s.watchAttachmentExpirations(expirations)
 	}()
 	defer func() {
 		stopExpirations()
-		<-expirationsDone
+		expirationJobs.Wait()
 	}()
 
 	httpSrv := &http.Server{
@@ -485,12 +497,15 @@ func (s *Server) handleHello(ctx context.Context, c *Conn, f protocol.Frame) {
 	}
 	c.helloDone = true
 	ack, err := protocol.NewRes(f.ID, protocol.HelloPayload{
-		Version:       protocol.Version,
-		Server:        version.ClientTag("link-chat"),
-		ChannelUpdate: true,
-		VIPMembership: true,
-		CaretEffects:  true,
-		SendEffects:   true,
+		Version:              protocol.Version,
+		Server:               version.ClientTag("link-chat"),
+		ChannelUpdate:        true,
+		VIPMembership:        true,
+		CaretEffects:         true,
+		SendEffects:          true,
+		Attachments:          true,
+		AttachmentVIPLimits:  true,
+		AttachmentDailyQuota: true,
 	})
 	c.enqueueMust(ack, err)
 }
@@ -616,6 +631,8 @@ func (s *Server) dispatch(ctx context.Context, c *Conn, id string, p protocol.Re
 		s.opMessageDelete(c, id, p)
 	case protocol.OpMessageHistory:
 		s.opMessageHistory(c, id, p)
+	case protocol.OpAttachmentQuota:
+		s.opAttachmentQuota(c, id)
 
 	case protocol.OpPresencePing:
 		s.opPing(c, id, p)

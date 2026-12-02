@@ -80,7 +80,7 @@ func (v Transcript) bubbleRow(c *widget.Canvas, y int, it Item, row int) {
 	// chosen.
 	if !it.Boxed {
 		if row >= 0 && row < len(it.Lines) {
-			c.Text(it.X, y, it.Lines[row], textStyle)
+			v.bubbleContent(c, it, row, it.X, y, it.W, textStyle)
 		}
 		return
 	}
@@ -108,12 +108,40 @@ func (v Transcript) bubbleRow(c *widget.Canvas, y int, it Item, row int) {
 			}
 		}
 	default:
-		text := it.Lines[row-1]
 		c.Text(it.X, y, string(g.v), style)
 		c.Text(it.X+1, y, strings.Repeat(" ", inner), v.T.Body())
-		c.Text(it.X+1+bubblePad, y, text, textStyle)
+		v.bubbleContent(c, it, row-1, it.X+1+bubblePad, y, it.W-bubbleChrome, textStyle)
 		c.Text(it.X+it.W-1, y, string(g.v), style)
 	}
+}
+
+func attachmentGutter(width int) int {
+	if width > 2 {
+		return 2
+	}
+	return 0
+}
+
+func (v Transcript) bubbleContent(c *widget.Canvas, it Item, row, x, y, width int, textStyle tcell.Style) {
+	firstCardRow := len(it.Lines) - it.AttachmentRows
+	if row < firstCardRow {
+		c.Text(x, y, it.Lines[row], textStyle)
+		return
+	}
+	style := v.T.SurfaceStyle()
+	if row == firstCardRow {
+		style = style.Foreground(v.T.Accent).Bold(true)
+	}
+	gutter := attachmentGutter(width)
+	c.TextFill(x, y, width, "", style)
+	if gutter != 0 {
+		bar := "|"
+		if v.T.UnicodeBox {
+			bar = "▎"
+		}
+		c.Text(x, y, bar, v.T.SurfaceStyle().Foreground(v.T.Accent))
+	}
+	c.Text(x+gutter, y, it.Lines[row], style)
 }
 
 // drawWindow paints the rows [start, start+height) of the items onto body.

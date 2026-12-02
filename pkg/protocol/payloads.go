@@ -217,17 +217,18 @@ type DMOpenReq struct {
 // ---------- messages ----------
 
 type Message struct {
-	ID             string `json:"id"`
-	ConversationID string `json:"conversation_id"`
-	Seq            int64  `json:"seq"`
-	AuthorID       string `json:"author_id"`
-	AuthorName     string `json:"author_name"`
-	AuthorAvatar   string `json:"author_avatar,omitempty"`
-	AuthorColor    string `json:"author_color,omitempty"`
-	Body           string `json:"body"`
-	CreatedAt      int64  `json:"created_at"`
-	EditedAt       int64  `json:"edited_at,omitempty"`
-	Deleted        bool   `json:"deleted,omitempty"`
+	ID             string      `json:"id"`
+	ConversationID string      `json:"conversation_id"`
+	Seq            int64       `json:"seq"`
+	AuthorID       string      `json:"author_id"`
+	AuthorName     string      `json:"author_name"`
+	AuthorAvatar   string      `json:"author_avatar,omitempty"`
+	AuthorColor    string      `json:"author_color,omitempty"`
+	Body           string      `json:"body"`
+	CreatedAt      int64       `json:"created_at"`
+	EditedAt       int64       `json:"edited_at,omitempty"`
+	Deleted        bool        `json:"deleted,omitempty"`
+	Attachment     *Attachment `json:"attachment,omitempty"`
 	// ClientMsgID is echoed from SendMessageReq so the sender can replace its
 	// optimistic local copy without guessing which message is which.
 	ClientMsgID string `json:"client_msg_id,omitempty"`

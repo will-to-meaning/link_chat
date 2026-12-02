@@ -355,6 +355,7 @@ func (a *App) messageLayout() views.Layout {
 
 func (a *App) transcriptLayout() views.Layout {
 	lay := a.messageLayout()
+	lay.AttachmentMenuKey = views.WheelKeyName(a.wheelKey())
 	sub := a.ui.Wheel.Sub
 	if !sub.Open || sub.Sel == sub.Original || (sub.Setting != views.SetSelfText && sub.Setting != views.SetOtherText) {
 		return lay

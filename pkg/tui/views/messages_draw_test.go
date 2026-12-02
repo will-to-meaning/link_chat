@@ -90,6 +90,32 @@ func TestEachSideUsesItsOwnBorderColour(t *testing.T) {
 	}
 }
 
+func TestReceivedAttachmentShowsCardAndConfiguredShortcut(t *testing.T) {
+	tk := theme.NewTokens(theme.Ink, theme.ColorTrue, true)
+	for _, width := range []int{bubW, 26} {
+		s := newScreen(t, width, bubH)
+		lay := DefaultLayout
+		lay.AttachmentMenuKey = "Ctrl+G"
+		cv := twoSided()
+		cv.Messages[0].Attachment = &protocol.Attachment{Name: "report.png", Size: 2048, Type: "image/png"}
+		Transcript{T: tk}.Render(s, widget.Rect{W: width, H: bubH}, TranscriptModel{
+			Conversation: cv, UserID: me, Now: at(23, 0, 0), Focus: client.FocusInput, Layout: lay,
+		}, i18n.EN)
+		s.Show()
+		for _, label := range []string{"Image · 2.0 KiB", "report.png", "Ctrl+G", "THEIRS"} {
+			if _, _, ok := findText(s, label); !ok {
+				t.Fatalf("width %d: %q not visible", width, label)
+			}
+		}
+		x, y, _ := findText(s, "report.png")
+		bar, _, style, _ := s.GetContent(x-2, y)
+		fg, bg, _ := style.Decompose()
+		if bar != '▎' || fg != tk.Accent || bg != tk.Surface {
+			t.Fatalf("width %d: attachment card accent = %q (%v, %v)", width, bar, fg, bg)
+		}
+	}
+}
+
 // The same holds in the light theme.
 func TestBorderColoursInThePaperTheme(t *testing.T) {
 	tk := theme.NewTokens(theme.Paper, theme.ColorTrue, true)

@@ -36,6 +36,8 @@ func (a *App) handleDialogKey(ctx context.Context, ev *tcell.EventKey) {
 		a.handleAccountsKey(ctx, ev)
 	case views.DialogSessionReplaced:
 		a.handleSessionReplacedKey(ctx, ev)
+	case views.DialogAttachment:
+		a.handleAttachmentDialogKey(ctx, ev)
 	}
 }
 
@@ -762,6 +764,8 @@ func (a *App) clearAccountDataLocked() {
 	a.st.MutedUntil, a.st.MutedForever = 0, false
 	a.pendingSettings = nil
 	a.ui.Moments = momentsState{}
+	a.ui.attachmentDialog = nil
+	a.ui.composePasting, a.ui.composePaste = false, nil
 	a.st.Input, a.st.InputCursor = nil, 0
 	a.st.InputErr = ""
 	a.st.PendingNewMessage = false

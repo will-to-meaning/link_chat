@@ -17,6 +17,8 @@ type VIPRedeemModel struct {
 type VIPCenterModel struct {
 	Status                string
 	Focused, NameInFlight bool
+	AttachmentVIPLimits   bool
+	AttachmentDailyQuota  bool
 	Scroll                int
 	Redeem                *VIPRedeemModel
 }
@@ -36,7 +38,7 @@ type vipCenterLine struct {
 	heading bool
 }
 
-func vipCenterLines(r widget.Rect, lang i18n.Lang) []vipCenterLine {
+func vipCenterLines(r widget.Rect, lang i18n.Lang, m VIPCenterModel) []vipCenterLine {
 	var lines []vipCenterLine
 	section := func(title i18n.T, paragraphs ...i18n.T) {
 		lines = append(lines, vipCenterLine{text: title.Get(lang), heading: true})
@@ -46,15 +48,22 @@ func vipCenterLines(r widget.Rect, lang i18n.Lang) []vipCenterLine {
 			}
 		}
 	}
-	section(i18n.VIPCurrentPerks, i18n.VIPThemePerk, i18n.VIPMessageColorPerk, i18n.VIPCaretEffectPerk)
+	perks := []i18n.T{i18n.VIPThemePerk, i18n.VIPMessageColorPerk, i18n.VIPCaretEffectPerk}
+	if m.AttachmentVIPLimits {
+		perks = append(perks, i18n.VIPAttachmentPerk)
+	}
+	if m.AttachmentDailyQuota {
+		perks = append(perks, i18n.VIPAttachmentDailyPerk)
+	}
+	section(i18n.VIPCurrentPerks, perks...)
 	lines = append(lines, vipCenterLine{})
 	section(i18n.VIPPlannedChannels, i18n.VIPChannelStandard, i18n.VIPChannelMember,
 		i18n.VIPChannelTemporary, i18n.VIPChannelDowngrade, i18n.VIPChannelRestore)
 	return lines
 }
 
-func VIPCenterScrollLimit(r widget.Rect, lang i18n.Lang) int {
-	return max(0, len(vipCenterLines(r, lang))-max(1, r.H-vipCenterBodyTop-1))
+func VIPCenterScrollLimit(r widget.Rect, lang i18n.Lang, m VIPCenterModel) int {
+	return max(0, len(vipCenterLines(r, lang, m))-max(1, r.H-vipCenterBodyTop-1))
 }
 
 func (v VIPCenter) Render(s tcell.Screen, r widget.Rect, m VIPCenterModel, lang i18n.Lang) {
@@ -84,7 +93,7 @@ func (v VIPCenter) Render(s tcell.Screen, r widget.Rect, m VIPCenterModel, lang 
 	}
 	c.TextFill((r.W-buttonWidth)/2, 4, buttonWidth, layout.Truncate(button, buttonWidth), style)
 
-	lines := vipCenterLines(r, lang)
+	lines := vipCenterLines(r, lang, m)
 	shown := max(0, r.H-vipCenterBodyTop-1)
 	start := min(m.Scroll, max(0, len(lines)-shown))
 	for i, line := range lines[start:min(start+shown, len(lines))] {

@@ -9,8 +9,6 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/gdamore/tcell/v2"
-
 	"link-chat/pkg/app"
 	"link-chat/pkg/version"
 )
@@ -57,7 +55,7 @@ func main() {
 		cfg.Server = *serverFlag
 	}
 
-	scr, err := tcell.NewScreen()
+	scr, err := newClientScreen()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "link_chat: %v\n", err)
 		os.Exit(1)

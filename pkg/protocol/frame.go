@@ -48,13 +48,16 @@ type Frame struct {
 
 // HelloPayload is carried by TypeHello and TypeHelloAck.
 type HelloPayload struct {
-	Version       int    `json:"version"`
-	Client        string `json:"client,omitempty"`
-	Server        string `json:"server,omitempty"`
-	ChannelUpdate bool   `json:"channel_update,omitempty"`
-	VIPMembership bool   `json:"vip_membership,omitempty"`
-	CaretEffects  bool   `json:"caret_effects,omitempty"`
-	SendEffects   bool   `json:"send_effects,omitempty"`
+	Version              int    `json:"version"`
+	Client               string `json:"client,omitempty"`
+	Server               string `json:"server,omitempty"`
+	ChannelUpdate        bool   `json:"channel_update,omitempty"`
+	VIPMembership        bool   `json:"vip_membership,omitempty"`
+	CaretEffects         bool   `json:"caret_effects,omitempty"`
+	SendEffects          bool   `json:"send_effects,omitempty"`
+	Attachments          bool   `json:"attachments,omitempty"`
+	AttachmentVIPLimits  bool   `json:"attachment_vip_limits,omitempty"`
+	AttachmentDailyQuota bool   `json:"attachment_daily_quota,omitempty"`
 }
 
 // ClientOutdatedData is the data of a client_outdated error. ClientVersion is

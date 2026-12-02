@@ -53,6 +53,7 @@ const SECTIONS = [
   { id: "moments", label: "动态", group: "content", perm: "chat.view", render: renderMoments },
   { id: "accounts", label: "账号", group: "manage", perm: "accounts.manage", render: renderAccounts },
   { id: "benefit-codes", label: "体验福利码", group: "manage", perm: "accounts.manage", render: renderBenefitCodes },
+  { id: "server-settings", label: "服务器设置", group: "manage", perm: "accounts.manage", render: renderServerSettings },
   { id: "audit", label: "审计", group: "manage", perm: "accounts.manage", render: renderAudit },
 ];
 
@@ -85,6 +86,8 @@ const ERR_TEXT = {
   conversation_not_found: "会话不存在",
   storage_unavailable: "服务端存储异常",
   moment_not_found: "动态不存在或已删除",
+  message_not_found: "附件或原消息已删除",
+  attachment_expired: "附件已过期",
   not_found: "内容不存在或已删除",
 };
 
@@ -107,7 +110,7 @@ function errText(e) {
   return "网络错误";
 }
 
-async function api(method, path, body, signal) {
+async function api(method, path, body, signal, responseType = "json") {
   const session = state.session;
   const opts = { method, headers: {}, credentials: "same-origin", signal };
   if (method !== "GET") opts.headers["X-Requested-With"] = "link-chat-admin";
@@ -117,7 +120,11 @@ async function api(method, path, body, signal) {
   }
   const res = await fetch("api/" + path, opts);
   let data = null;
-  try { data = await res.json(); } catch { /* empty body */ }
+  if (res.ok && responseType === "blob") {
+    data = await res.blob();
+  } else {
+    try { data = await res.json(); } catch { /* empty body */ }
+  }
   if (session !== state.session || signal?.aborted) throw new DOMException("Request expired", "AbortError");
   if (res.status === 401) {
     // Signed out, expired, or banned: back to the login form.
@@ -170,7 +177,7 @@ function modal(title, body, okLabel, submit, danger = false) {
   return new Promise((resolve) => {
     const dlg = $("#modal"), form = $("#modal-form"), ok = $("#modal-ok");
     $("#modal-title").textContent = title;
-    $("#modal-body").replaceChildren(...[body].flat());
+    $("#modal-body").replaceChildren(...[body].flat().filter(item => item !== null && item !== undefined && item !== false));
     $("#modal-error").textContent = "";
     ok.textContent = okLabel;
     ok.className = danger ? "danger" : "";
@@ -406,7 +413,8 @@ function route({ notice = "" } = {}) {
   const allowed = SECTIONS.filter(sectionVisible);
   const [requested, ...parts] = location.hash.slice(1).split("/");
   const alias = !parts.length && (requested === "overview" || requested === "simulation");
-  const id = alias ? "live" : requested;
+  const settingsAlias = !parts.length && requested === "attachment-policy";
+  const id = alias ? "live" : settingsAlias ? "server-settings" : requested;
   const openSimulation = (alias && requested === "simulation") || (id === "live" && parts.join("/") === "simulation");
   let section = allowed.find((s) => s.id === id), rest = [];
   if (section) {
@@ -420,6 +428,7 @@ function route({ notice = "" } = {}) {
   if (section?.id === "live" && (alias || (openSimulation && !canSimulate()))) {
     history.replaceState(null, "", openSimulation && canSimulate() ? "#live/simulation" : "#live");
   }
+  if (section?.id === "server-settings" && settingsAlias) history.replaceState(null, "", "#server-settings");
   if (!section) {
     if (id && !notice) notice = SECTIONS.some((s) => s.id === id) && !allowed.some((s) => s.id === id)
       ? "当前账号无权访问请求的页面。" : "这个后台地址已失效。";
@@ -454,10 +463,10 @@ function route({ notice = "" } = {}) {
   const context = {
     prefs,
     openSimulation: openSimulation && canSimulate(),
-    api: async (method, endpoint, body, signal) => {
+    api: async (method, endpoint, body, signal, responseType) => {
       if (!active()) throw new DOMException("View closed", "AbortError");
       const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-      const result = await api(method, endpoint, body, method === "GET" ? requestSignal : undefined);
+      const result = await api(method, endpoint, body, method === "GET" ? requestSignal : undefined, responseType);
       if (!active()) throw new DOMException("View closed", "AbortError");
       return result;
     },
@@ -1566,10 +1575,84 @@ async function renderChats(view, [openId], { api, toast, prefs }) {
     filterTimer = setTimeout(directory.reset, 180);
   });
 
+  function attachmentNode(m) {
+    const part = m.attachment;
+    if (m.deleted || !part || current?.kind !== "dm") return null;
+    const expired = () => part.expires_at > 0 && part.expires_at <= Date.now();
+    const size = part.size >= (1 << 20) ? (part.size / (1 << 20)).toFixed(1) + " MiB"
+      : part.size >= 1024 ? (part.size / 1024).toFixed(1) + " KiB" : part.size + " B";
+    const download = el("button", { type: "button", class: "secondary", disabled: expired() }, expired() ? "已过期" : "下载");
+    const endpoint = `conversations/${encodeURIComponent(m.conversation_id)}/attachments/${encodeURIComponent(m.id)}`;
+    const downloadFile = async () => {
+      if (download.disabled) return;
+      download.disabled = true;
+      try {
+        const data = await api("GET", endpoint, undefined, undefined, "blob");
+        const url = URL.createObjectURL(data);
+        const link = el("a", { href: url, download: part.name });
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) {
+        if (error.code === "attachment_expired") {
+          download.textContent = "已过期";
+          return;
+        }
+        if (error.name !== "AbortError") toast(errText(error), true);
+      } finally {
+        if (expired()) download.textContent = "已过期";
+        download.disabled = download.textContent === "已过期";
+      }
+    };
+    download.addEventListener("click", downloadFile);
+    const isImage = ["image/png", "image/jpeg", "image/gif", "image/bmp", "image/webp"].includes(part.type);
+    const isText = part.type?.startsWith("text/plain") && part.size <= 256 * 1024;
+    const preview = (isImage || isText) && !expired() && el("button", { type: "button", class: "secondary" }, "预览");
+    if (preview) preview.addEventListener("click", async () => {
+      preview.disabled = true;
+      try {
+        const data = await api("GET", endpoint + "?preview=1", undefined, undefined, "blob");
+        const text = isText ? await data.text() : "";
+        if (!view.isConnected) return;
+        closePreview?.();
+        const url = isImage ? URL.createObjectURL(data) : "";
+        const close = el("button", { type: "button", class: "secondary" }, "关闭");
+        const saveFile = el("button", { type: "button", onclick: downloadFile }, "下载");
+        const dialog = el("dialog", { class: "admin-file-preview", "aria-label": part.name },
+          el("div", { class: "page-heading" }, el("h2", {}, part.name),
+            el("div", { class: "admin-attachment-actions" }, saveFile, close)),
+          isImage ? el("img", { src: url, alt: part.name }) : el("pre", {}, text));
+        close.addEventListener("click", () => dialog.close());
+        const dispose = () => {
+          if (url) URL.revokeObjectURL(url);
+          if (closePreview === dispose) closePreview = null;
+          dialog.remove();
+        };
+        closePreview = dispose;
+        dialog.addEventListener("close", dispose, { once: true });
+        view.append(dialog);
+        dialog.showModal();
+      } catch (error) {
+        if (error.name !== "AbortError") toast(errText(error), true);
+      } finally {
+        preview.disabled = expired();
+      }
+    });
+    return el("div", { class: "admin-attachment" },
+      el("div", {}, el("strong", {}, part.name),
+        el("span", { class: "muted" }, size + (part.expires_at ? " · 到期 " + fmtTime(part.expires_at) : ""))),
+      el("div", { class: "admin-attachment-actions" }, preview, download));
+  }
+
+  let closePreview;
+  const disposeList = state.disposeView;
+  state.disposeView = () => { closePreview?.(); disposeList(); };
+
   const msgNode = (m, fresh) => el("div", { class: "msg" + (m.deleted ? " del" : "") + (fresh ? " new" : ""), "data-id": m.id },
     el("div", { class: "h" }, el("span", { class: "a" }, m.author_name), el("span", { class: "tm" }, fmtTime(m.created_at)),
       m.edited_at && !m.deleted ? el("span", { class: "tm" }, "已编辑") : null),
-    el("div", { class: "b" }, m.deleted ? "（消息已删除）" : m.body));
+    el("div", { class: "b" }, m.deleted ? "（消息已删除）" : m.body), attachmentNode(m));
 
   async function open(id) {
     const box = el("div", { class: "msgs" });
@@ -1620,6 +1703,7 @@ async function renderChats(view, [openId], { api, toast, prefs }) {
         if (generation !== revision) return;
         const { page, result: data } = loaded;
         const c = data.conversation;
+        current.kind = c.kind;
         heading.textContent = c.kind === "dm" ? "私聊 " + c.label : c.label;
         detail.textContent = (c.topic ? c.topic + " · " : "") + "查看会记入审计日志";
         current.page = page;
@@ -2255,6 +2339,181 @@ async function renderBenefitCodes(view, _parts, { api }) {
   await load();
 }
 
+async function renderServerSettings(view, _parts, { api, toast }) {
+  view.classList.add("server-settings");
+  view.append(el("h2", {}, "服务器设置"));
+  const settings = await api("GET", "server-settings");
+  const { startup, attachment: policy, editor } = settings;
+  const hours = el("input", { type: "number", min: 1, max: policy.max_retention_hours, step: 1,
+    required: true, value: policy.retention_hours });
+  const save = el("button", { type: "submit" }, "保存");
+  const form = el("form", { class: "toolbar" }, el("label", {}, "保留时长（小时）", hours), save);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (save.disabled) return;
+    save.disabled = true;
+    try {
+      const result = await api("POST", "attachment-policy", { retention_hours: hours.valueAsNumber });
+      hours.value = result.retention_hours;
+      toast("附件保留时长已保存");
+    } catch (err) {
+      if (err.name !== "AbortError") toast(errText(err), true);
+    } finally {
+      save.disabled = false;
+    }
+  });
+  const panel = (title, ...content) => el("section", { class: "server-settings-panel" }, el("h3", {}, title), content);
+  const rows = (items) => el("dl", {}, items.map(([label, value]) =>
+    el("div", {}, el("dt", {}, label), el("dd", {}, value))));
+  const stateLabel = (enabled) => el("span", { class: "settings-state", "data-enabled": String(!!enabled) }, enabled ? "已启用" : "已关闭");
+  const configured = (value) => value ? "已配置" : "未配置";
+  const groups = [
+    ["网络与存储", [
+      ["监听地址", "listen", "required"], ["公开地址", "public_url"], ["数据目录", "data_dir", "required"],
+      ["TLS 证书路径", "tls_cert", "path", configured(settings.tls_certificate_configured)],
+      ["TLS 私钥路径", "tls_key", "path", configured(settings.tls_key_configured)],
+      ["信任反向代理", "trust_proxy", "checkbox"], ["可信代理网段", "trusted_proxy_cidrs", "list"],
+    ]],
+    ["协议与连接", [
+      ["最低客户端版本", "min_client_version", "text", startup.min_client_version || "不限"],
+      ["最大帧大小（字节）", "max_frame_bytes", "number"], ["消息大小上限（字节）", "max_message_bytes", "number"],
+      ["心跳间隔（秒）", "heartbeat_seconds", "number"], ["历史分页大小", "history_page_size", "number"],
+      ["发送队列深度", "send_queue_depth", "number"],
+    ]],
+    ["限流", [
+      ["每秒请求数", "requests_per_second", "number"], ["每分钟登录尝试", "login_attempts_per_minute", "number"],
+      ["每分钟注册次数", "register_per_minute", "number"], ["每小时好友请求", "friend_requests_per_hour", "number"],
+      ["每小时动态发布", "moments_per_hour", "number"], ["每分钟动态互动", "interactions_per_minute", "number"],
+    ]],
+    ["运维", [
+      ["日志级别", "log_level", "select"], ["关停等待（秒）", "shutdown_grace_seconds", "number"],
+      ["管理后台", "admin_enabled", "checkbox"], ["启动时启用模拟", "simulation_enabled", "checkbox"],
+    ]],
+  ];
+  const startupPanels = editor ? renderStartupEditor(groups, editor, settings.started_at, panel, view, api, toast)
+    : [
+      el("div", { class: "server-settings-readonly" },
+        el("h3", {}, "启动配置"), el("p", { class: "muted" }, "以下为当前生效的值。超级管理员可编辑启动配置。")),
+      ...groups.map(([title, fields]) => panel(title, rows(fields.map(([label, key, type, display]) => [
+        label, display ?? (type === "checkbox" ? stateLabel(startup[key])
+          : type === "list" ? startup[key]?.join("、") || "未配置" : startup[key] ?? "未配置"),
+      ])))),
+    ];
+  view.append(el("div", { class: "server-settings-grid" },
+    panel("聊天附件", form,
+      el("p", { class: "muted" }, "保留时长对新上传的文件生效。"),
+      rows([["每日额度 · UTC 零点重置", "普通 10 MiB · VIP 1 GiB"], ["单文件上限", "普通 5 MiB · VIP 20 MiB"]])),
+    panel("运行状态",
+      rows([["管理后台", stateLabel(startup.admin_enabled)], ["模拟测试", stateLabel(settings.simulation_enabled)],
+        ["启动时启用模拟", stateLabel(startup.simulation_enabled)]]),
+      canSimulate() && el("a", { href: "#live/simulation" }, "打开实况模拟")),
+    ...startupPanels,
+  ));
+}
+
+function renderStartupEditor(groups, editor, startedAt, panel, view, api, toast) {
+  const formID = "startup-settings";
+  const form = el("form", { id: formID, class: "toolbar" });
+  const save = el("button", { type: "submit" }, "保存启动配置");
+  const defaults = el("button", { type: "button", class: "secondary" }, "恢复默认");
+  const restart = el("button", { type: "button", class: "secondary" }, "重启服务器");
+  const feedback = el("p", { class: "operation-status", role: "status" });
+  const fields = new Map();
+  let dirty = !editor.saved, saving = false, restarting = editor.restarting, hasSaved = !!editor.saved;
+  const sync = () => {
+    save.disabled = saving || restarting || !dirty;
+    defaults.disabled = saving || restarting;
+    restart.disabled = saving || restarting || dirty || !hasSaved;
+    for (const { input } of fields.values()) input.disabled = saving || restarting;
+  };
+  const editPanels = groups.map(([title, definitions]) => panel(title,
+    el("div", { class: "startup-fields" }, definitions.map(([label, key, type]) => {
+      const id = "startup-" + key;
+      const input = type === "select"
+        ? el("select", { id, form: formID }, ["debug", "info", "warn", "error"].map(level => el("option", { value: level }, level)))
+        : el("input", { id, form: formID, type: ["number", "checkbox"].includes(type) ? type : "text",
+          required: type === "required" || type === "number", min: type === "number" ? 1 : null,
+          step: type === "number" ? 1 : null, autocomplete: "off" });
+      input.addEventListener("input", () => { dirty = true; sync(); });
+      fields.set(key, { input, type });
+      return el("label", { for: id }, label, input);
+    }))));
+  const fill = (config) => {
+    for (const [key, { input, type }] of fields) {
+      if (type === "checkbox") input.checked = !!config[key];
+      else if (type === "list") input.value = (config[key] || []).join(", ");
+      else input.value = config[key] ?? "";
+    }
+  };
+  const draft = () => Object.fromEntries([...fields].map(([key, { input, type }]) => [
+    key, type === "checkbox" ? input.checked : type === "number" ? input.valueAsNumber
+      : type === "list" ? input.value.split(/[\s,]+/).filter(Boolean) : input.value.trim(),
+  ]));
+  fill(editor.saved || editor.defaults);
+  feedback.textContent = editor.startup_error ? "新配置启动失败，已恢复上一次运行配置 · " + editor.startup_error
+    : editor.error ? "无法读取启动配置，表单已载入默认值 · " + editor.error : "";
+  form.append(save, defaults, restart);
+  defaults.addEventListener("click", () => {
+    fill(editor.defaults);
+    dirty = true;
+    feedback.textContent = "已将默认值填入表单。保存并重启后生效。";
+    sync();
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (save.disabled) return;
+    saving = true;
+    sync();
+    try {
+      fill(await api("POST", "server-settings", draft()));
+      dirty = false;
+      hasSaved = true;
+      feedback.textContent = "启动配置已保存，重启后生效。";
+    } catch (error) {
+      if (error.name !== "AbortError") toast(errText(error), true);
+    } finally {
+      saving = false;
+      sync();
+    }
+  });
+  restart.addEventListener("click", async () => {
+    const target = draft();
+    const result = await modal("重启服务器", [
+      el("p", {}, "当前连接会暂时中断，服务器会用已保存的启动配置重新启动。"),
+      el("p", { class: "muted" }, `保存的监听地址为 ${target.listen}。更改监听地址、TLS 或数据目录后，访问地址或登录状态可能变化。`),
+      !target.admin_enabled && el("p", { class: "error" }, "已保存的配置会关闭管理后台。"),
+    ], "确认重启", () => api("POST", "server-restart", { confirm: true }), true);
+    if (!result || !view.isConnected) return;
+    restarting = true;
+    sync();
+    feedback.textContent = `正在重启 · 目标监听地址 ${result.listen}`;
+    if (result.admin_enabled) waitForServerRestart(view, feedback, startedAt, result.listen);
+  });
+  sync();
+  return [
+    el("div", { class: "server-settings-readonly" }, el("h3", {}, "启动配置"),
+      el("p", { class: "muted" }, "更改保存后需重启。环境变量和命令行参数仍可覆盖文件中的值。"),
+      form, feedback),
+    ...editPanels,
+  ];
+}
+
+async function waitForServerRestart(view, feedback, startedAt, listen) {
+  const until = Date.now() + 90000;
+  while (view.isConnected && Date.now() < until) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (!view.isConnected) return;
+    try {
+      const res = await fetch("api/server-settings", { cache: "no-store", signal: AbortSignal.timeout(3000) });
+      if (res.status === 401 || (res.ok && (await res.json()).started_at !== startedAt)) {
+        if (view.isConnected) location.reload();
+        return;
+      }
+    } catch { /* The listener may still be restarting. */ }
+  }
+  if (view.isConnected) feedback.textContent = `当前地址暂未恢复连接。请检查服务器监听地址 ${listen} 或服务器日志。`;
+}
+
 // ---------- audit ----------
 
 const ACTION_LABEL = {
@@ -2264,6 +2523,11 @@ const ACTION_LABEL = {
   reset_password: "重置密码", kick: "强制下线",
   create_account: "新建账号", set_perms: "修改权限",
   vip_grant: "发放 VIP", vip_revoke: "撤销 VIP",
+  attachment_retention_update: "修改附件保留时长",
+  download_dm_attachment: "下载私聊附件",
+  preview_dm_attachment: "预览私聊附件",
+  server_settings_save: "保存服务器启动配置",
+  server_restart: "从后台重启服务器",
   benefit_codes_create: "生成福利码", benefit_code_revoke: "撤销福利码", benefit_details_clear: "清理福利码明细",
   create_admin: "命令行创建超级管理员", promote_admin: "命令行提升为超级管理员",
   delete_moment: "删除动态", delete_comment: "删除评论",
@@ -2281,6 +2545,8 @@ function auditDetail(e) {
     case "revoke": return `${d.username} 的${d.kind === "ban" ? "封禁" : "禁言"}`;
     case "set_perms": return `${d.username}：${d.before || "无"} → ${d.after || "无"}`;
     case "vip_grant": case "vip_revoke": return `${fmtTimeSeconds(Number(d.before)) || "无"} → ${fmtTimeSeconds(Number(d.after)) || "无"}`;
+    case "attachment_retention_update": return `${d.before_hours} 小时 → ${d.after_hours} 小时`;
+    case "download_dm_attachment": case "preview_dm_attachment": return `${d.filename} · ${d.message_id}`;
     case "benefit_codes_create": return `生成 ${d.count} 个，VIP ${Number(d.seconds) / 60} 分钟 · ${d.ids}`;
     case "benefit_code_revoke": return e.target;
     case "benefit_details_clear": return `清理 ${d.count} 条 · ${d.ids || `${fmtTimeSeconds(Number(d.from))} – ${fmtTimeSeconds(Number(d.to))}`}`;

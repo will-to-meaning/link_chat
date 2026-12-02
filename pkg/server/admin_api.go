@@ -53,9 +53,15 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/api/benefit-codes/{id}/revoke", s.adminAuth(PermAccountsManage, s.apiRevokeBenefitCode))
 	mux.HandleFunc("POST /admin/api/benefit-codes/clear-details", s.adminAuth(PermAccountsManage, s.apiClearBenefitDetails))
 	mux.HandleFunc("GET /admin/api/audit", s.adminAuth(PermAccountsManage, s.apiAudit))
+	mux.HandleFunc("GET /admin/api/attachment-policy", s.adminAuth(PermAccountsManage, s.apiAttachmentPolicy))
+	mux.HandleFunc("POST /admin/api/attachment-policy", s.adminAuth(PermAccountsManage, s.apiSetAttachmentPolicy))
+	mux.HandleFunc("GET /admin/api/server-settings", s.adminAuth(PermAccountsManage, s.apiServerSettings))
+	mux.HandleFunc("POST /admin/api/server-settings", s.adminAuth(PermAccountsManage, s.apiSaveServerSettings))
+	mux.HandleFunc("POST /admin/api/server-restart", s.adminAuth(PermAccountsManage, s.apiRestartServer))
 
 	mux.HandleFunc("GET /admin/api/conversations", s.adminAuth(PermChatView, s.apiConversations))
 	mux.HandleFunc("GET /admin/api/conversations/{id}/messages", s.adminAuth(PermChatView, s.apiMessages))
+	mux.HandleFunc("GET /admin/api/conversations/{id}/attachments/{message}", s.adminAuth(PermChatView, s.apiDownloadDMAttachment))
 	mux.HandleFunc("GET /admin/api/search", s.adminAuth(PermChatView, s.apiSearch))
 	s.adminMomentRoutes(mux)
 

@@ -396,7 +396,11 @@ func (s *sqlStore) ConversationCatalog(userID string) ([]ConversationSummary, er
 			CASE WHEN c.kind = 'dm' THEN json_array_length(c.dm_members)
 			     ELSE (SELECT count(*) FROM members WHERE conversation_id = c.id) END,
 			COALESCE(m.created_at, 0),
-			CASE WHEN c.joined AND m.deleted = 0 THEN m.body ELSE '' END
+			CASE WHEN c.joined AND m.deleted = 0 THEN
+				CASE WHEN trim(m.body) = '' THEN COALESCE(
+					(SELECT name FROM message_attachments WHERE message_id = m.id), m.body)
+					ELSE m.body END
+				ELSE '' END
 		FROM visible c LEFT JOIN messages m ON m.pk = (
 			SELECT pk FROM messages WHERE conversation_id = c.id ORDER BY seq DESC LIMIT 1
 		) ORDER BY c.id`, userID)

@@ -183,7 +183,7 @@ func writeDefaultConfig(path string, cfg Config) error {
 		{"min_client_version", cfg.MinClientVersion},
 		comment("Serve the admin console at /admin/ on the same address. " +
 			"Create its first administrator with -create-admin."),
-		{"admin_enabled", true},
+		{"admin_enabled", cfg.AdminConsole == nil || *cfg.AdminConsole},
 		{"simulation_enabled", cfg.SimulationEnabled},
 	}
 
@@ -191,7 +191,7 @@ func writeDefaultConfig(path string, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o600)
+	return writeFileAtomic(path, append(b, '\n'))
 }
 
 // orderedConfig is a JSON object that marshals its entries in insertion order.

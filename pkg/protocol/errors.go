@@ -102,6 +102,8 @@ var errorsToClient = map[string]string{
 	CodeConversationNotFound: "conversation does not exist",
 	CodeMessageTooLong:       "message exceeds the maximum length",
 	CodeMessageNotFound:      "message does not exist",
+	CodeAttachmentDailyQuota: "daily attachment upload quota exceeded",
+	CodeAttachmentExpired:    "attachment has expired",
 	CodeUserNotFound:         "user does not exist",
 	CodeStorageUnavailable:   "storage is temporarily unavailable",
 	CodeInternal:             "internal server error",

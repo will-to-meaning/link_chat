@@ -26,6 +26,7 @@ const (
 	// DialogAccounts is the account list on the sign-in stage.
 	DialogAccounts
 	DialogSessionReplaced
+	DialogAttachment
 )
 
 // Dialog renders the modal layer.

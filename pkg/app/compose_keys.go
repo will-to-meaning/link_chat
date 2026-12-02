@@ -71,15 +71,37 @@ func (a *App) pasteComposerKey(ev *tcell.EventKey) {
 	a.ui.composePasteCR = ev.Key() == tcell.KeyEnter
 	switch ev.Key() {
 	case tcell.KeyEnter:
-		a.st.InsertRunes([]rune{'\n'})
+		a.ui.composePaste = append(a.ui.composePaste, '\n')
 	case tcell.KeyCtrlJ:
 		if !cr {
-			a.st.InsertRunes([]rune{'\n'})
+			a.ui.composePaste = append(a.ui.composePaste, '\n')
 		}
 	case tcell.KeyRune:
-		a.st.InsertRunes([]rune{ev.Rune()})
-		a.noteCaretTyping()
+		a.ui.composePaste = append(a.ui.composePaste, ev.Rune())
 	case tcell.KeyTab:
-		a.st.InsertRunes([]rune{'\t'})
+		a.ui.composePaste = append(a.ui.composePaste, '\t')
 	}
+}
+
+func (a *App) composerPasteEvent(start bool) {
+	if start {
+		a.ui.composePasting = a.ui.Dialog == views.DialogNone && !a.ui.Wheel.Open &&
+			a.page() == client.PageConversation && a.st.Focus == client.FocusInput
+		a.ui.composePasteCR = false
+		a.ui.composePaste = nil
+		a.ui.composePasteRoom = a.st.ActiveID
+		return
+	}
+	pasting, data := a.ui.composePasting, a.ui.composePaste
+	a.ui.composePasting, a.ui.composePaste = false, nil
+	if !pasting || len(data) == 0 || a.st.ActiveID != a.ui.composePasteRoom ||
+		a.ui.Dialog != views.DialogNone || a.page() != client.PageConversation ||
+		a.st.Focus != client.FocusInput || a.st.Muted(nowTime().UnixMilli()) {
+		return
+	}
+	if a.detectAttachmentPaste(string(data)) {
+		return
+	}
+	a.st.InsertRunes(data)
+	a.noteCaretTyping()
 }

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -47,35 +48,88 @@ func run() int {
 		return 0
 	}
 
-	cfg, err := server.LoadConfig(*configPath, *genConfig)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	if *dataDir != "" {
-		cfg.DataDir = *dataDir
-	}
-	if err := cfg.EnsureDataDir(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-
-	// One process at a time owns the data directory: the server, or one of the
-	// commands below (spec server-runtime / 数据目录独占).
-	lock, err := dirlock.Acquire(cfg.DataDir)
-	if err != nil {
-		if errors.Is(err, dirlock.ErrLocked) {
-			fmt.Fprintf(os.Stderr, "link-chat-server: %s is in use by another link-chat-server; stop it first\n", absOrSame(cfg.DataDir))
-		} else {
-			fmt.Fprintln(os.Stderr, "link-chat-server:", err)
+	load := func() (server.Config, error) {
+		cfg, err := server.LoadConfig(*configPath, *genConfig)
+		if *dataDir != "" {
+			cfg.DataDir = *dataDir
 		}
-		return 1
+		return cfg, err
 	}
-	defer lock.Release()
-
 	if *mkAdmin != "" || *resetPw != "" {
+		cfg, err := load()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		lock, err := lockData(cfg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		defer lock.Release()
 		return runAdminCommand(cfg.DataDir, *mkAdmin, *resetPw)
 	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := serveReloading(ctx, load, absOrSame(*configPath), *dataDir, *plain); err != nil {
+		fmt.Fprintln(os.Stderr, "link-chat-server:", err)
+		return 1
+	}
+	return 0
+}
+
+func serveReloading(ctx context.Context, load func() (server.Config, error), configPath, dataOverride string, plain bool) error {
+	var lastConfig, fallback *server.Config
+	var startupError string
+	for ctx.Err() == nil {
+		var cfg server.Config
+		var err error
+		if fallback != nil {
+			cfg, fallback = *fallback, nil
+		} else {
+			cfg, err = load()
+		}
+		var restart bool
+		if err == nil {
+			restart, err = runService(ctx, cfg, configPath, dataOverride, startupError, plain)
+		}
+		if err != nil {
+			if lastConfig != nil && ctx.Err() == nil {
+				startupError = err.Error()
+				fmt.Fprintln(os.Stderr, "link-chat-server: restart failed, restoring previous running configuration:", err)
+				fallback, lastConfig = lastConfig, nil
+				continue
+			}
+			return err
+		}
+		if !restart {
+			break
+		}
+		lastConfig, startupError = &cfg, ""
+	}
+	return nil
+}
+
+func lockData(cfg server.Config) (*dirlock.Lock, error) {
+	if err := cfg.EnsureDataDir(); err != nil {
+		return nil, err
+	}
+	// One process at a time owns the data directory: the server, or one of the
+	// commands below.
+	lock, err := dirlock.Acquire(cfg.DataDir)
+	if errors.Is(err, dirlock.ErrLocked) {
+		return nil, fmt.Errorf("%s is in use by another link-chat-server; stop it first", absOrSame(cfg.DataDir))
+	}
+	return lock, err
+}
+
+func runService(parent context.Context, cfg server.Config, configPath, dataOverride, startupError string, plain bool) (bool, error) {
+	lock, err := lockData(cfg)
+	if err != nil {
+		return false, err
+	}
+	defer lock.Release()
 
 	// The admin overview shows the last lines of the same log, formatted the
 	// same way but without colour.
@@ -95,15 +149,16 @@ func run() int {
 	st, err := storage.Open(cfg.DataDir)
 	if err != nil {
 		plainLogger.Error("open storage", "err", err)
-		return 1
+		return false, err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer st.Close()
+	ctx, stop := context.WithCancel(parent)
 	defer stop()
 
 	var screen tcell.Screen
 	var logs *live.LogSink
 	logger := plainLogger
-	if useLiveTerminal(*plain, term.IsTerminal(int(os.Stdout.Fd()))) {
+	if useLiveTerminal(plain, term.IsTerminal(int(os.Stdout.Fd()))) {
 		screen, err = live.Open()
 		if err != nil {
 			plainLogger.Warn("cannot open live terminal", "err", err)
@@ -117,6 +172,11 @@ func run() int {
 		}
 	}
 	srv := server.New(cfg, st, logger)
+	var restart atomic.Bool
+	srv.SetAdminStartup(configPath, dataOverride, startupError, func() {
+		restart.Store(true)
+		stop()
+	})
 	srv.SetLogRing(ring)
 	logger.Info("starting link_chat server",
 		"version", version.String(),
@@ -128,7 +188,6 @@ func run() int {
 	)
 
 	if screen == nil {
-		defer st.Close()
 		err = srv.ListenAndServe(ctx)
 	} else {
 		finished := make(chan error, 1)
@@ -140,11 +199,10 @@ func run() int {
 		slog.SetDefault(plainLogger)
 	}
 	if err != nil {
-		plainLogger.Error("server stopped", "err", err)
-		return 1
+		return restart.Load(), err
 	}
 	plainLogger.Info("bye")
-	return 0
+	return restart.Load(), nil
 }
 
 func useLiveTerminal(plain, stdout bool) bool { return !plain && stdout }

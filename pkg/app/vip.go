@@ -20,7 +20,11 @@ type vipCenterState struct {
 }
 
 func (a *App) vipCenterModel(focused, nameInFlight bool) views.VIPCenterModel {
-	m := views.VIPCenterModel{Status: a.vipLabel(), Focused: focused, NameInFlight: nameInFlight, Scroll: a.ui.VIPCenter.Scroll}
+	m := views.VIPCenterModel{Status: a.vipLabel(), Focused: focused, NameInFlight: nameInFlight,
+		Scroll: a.ui.VIPCenter.Scroll, AttachmentVIPLimits: a.attachmentVIPLimits()}
+	if tr := a.tr.Load(); tr != nil {
+		m.AttachmentDailyQuota = tr.SupportsAttachmentDailyQuota()
+	}
 	if form := a.ui.VIPCenter.Redeem; form != nil {
 		m.Redeem = &views.VIPRedeemModel{Code: form.code, Message: form.message, Busy: form.busy, Failed: form.failed}
 	}
@@ -36,7 +40,7 @@ func (a *App) handleVIPCenterKey(ev *tcell.EventKey) {
 	case tcell.KeyUp, tcell.KeyDown, tcell.KeyPgUp, tcell.KeyPgDn, tcell.KeyHome, tcell.KeyEnd:
 		w, h := a.scr.Size()
 		r := views.ContentRect(w, h)
-		last := views.VIPCenterScrollLimit(r, a.lang)
+		last := views.VIPCenterScrollLimit(r, a.lang, a.vipCenterModel(true, false))
 		step := 1
 		switch ev.Key() {
 		case tcell.KeyUp:

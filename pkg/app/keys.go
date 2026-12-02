@@ -25,9 +25,9 @@ func (a *App) handleEvent(ctx context.Context, ev tcell.Event) {
 		}
 		a.handleKey(ctx, e)
 	case *tcell.EventPaste:
-		a.ui.composePasting = e.Start() && a.ui.Dialog == views.DialogNone && !a.ui.Wheel.Open &&
-			a.page() == client.PageConversation && a.st.Focus == client.FocusInput
-		a.ui.composePasteCR = false
+		a.composerPasteEvent(e.Start())
+	case *attachmentPickerResult:
+		a.finishAttachmentPicker(ctx, e)
 	case *tcell.EventFocus:
 		// The wheel is a momentary thing; leaving the window ends it.
 		if !e.Focused {

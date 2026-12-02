@@ -74,17 +74,20 @@ type Transport struct {
 	// OnStateChange is called whenever the connection state moves.
 	OnStateChange func(ConnState, error)
 
-	mu            sync.Mutex
-	ws            *websocket.Conn
-	state         ConnState
-	nextID        int
-	pending       map[string]chan protocol.Frame
-	viewedChannel string
-	viewChanged   chan struct{}
-	channelUpdate bool
-	vipMembership bool
-	caretEffects  bool
-	sendEffects   bool
+	mu                   sync.Mutex
+	ws                   *websocket.Conn
+	state                ConnState
+	nextID               int
+	pending              map[string]chan protocol.Frame
+	viewedChannel        string
+	viewChanged          chan struct{}
+	channelUpdate        bool
+	vipMembership        bool
+	caretEffects         bool
+	sendEffects          bool
+	attachments          bool
+	attachmentVIPLimits  bool
+	attachmentDailyQuota bool
 
 	closed   chan struct{}
 	closeOne sync.Once
@@ -132,6 +135,24 @@ func (t *Transport) SupportsSendEffects() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.sendEffects
+}
+
+func (t *Transport) SupportsAttachments() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.attachments
+}
+
+func (t *Transport) UsesAttachmentVIPLimits() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.attachmentVIPLimits
+}
+
+func (t *Transport) SupportsAttachmentDailyQuota() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.attachmentDailyQuota
 }
 
 func (t *Transport) setState(s ConnState, err error) {
@@ -342,6 +363,9 @@ func (t *Transport) handshake(ctx context.Context, ws *websocket.Conn) error {
 	t.vipMembership = hp.VIPMembership
 	t.caretEffects = hp.CaretEffects
 	t.sendEffects = hp.SendEffects
+	t.attachments = hp.Attachments
+	t.attachmentVIPLimits = hp.AttachmentVIPLimits
+	t.attachmentDailyQuota = hp.AttachmentDailyQuota
 	t.mu.Unlock()
 	return nil
 }

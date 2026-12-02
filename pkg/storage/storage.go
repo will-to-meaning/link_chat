@@ -236,16 +236,26 @@ type Member struct {
 // Message is one chat message. Seq is per-conversation and strictly increasing.
 // Deleted messages keep their row so seq stays gapless for paging.
 type Message struct {
-	ID             string `json:"id"`
-	ConversationID string `json:"conversation_id"`
-	Seq            int64  `json:"seq"`
-	AuthorID       string `json:"author_id"`
-	Body           string `json:"body"`
-	ClientMsgID    string `json:"client_msg_id,omitempty"`
-	CreatedAt      int64  `json:"created_at"`
-	EditedAt       int64  `json:"edited_at,omitempty"`
-	Deleted        bool   `json:"deleted,omitempty"`
+	ID             string      `json:"id"`
+	ConversationID string      `json:"conversation_id"`
+	Seq            int64       `json:"seq"`
+	AuthorID       string      `json:"author_id"`
+	Body           string      `json:"body"`
+	ClientMsgID    string      `json:"client_msg_id,omitempty"`
+	CreatedAt      int64       `json:"created_at"`
+	EditedAt       int64       `json:"edited_at,omitempty"`
+	Deleted        bool        `json:"deleted,omitempty"`
+	Attachment     *Attachment `json:"attachment,omitempty"`
 }
+
+type Attachment struct {
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	Type      string `json:"type"`
+	ExpiresAt int64  `json:"expires_at,omitempty"`
+}
+
+var ErrAttachmentQuota = errors.New("storage: attachment quota exceeded")
 
 // Storage is the whole persistence surface of the server.
 //
@@ -329,6 +339,12 @@ type Storage interface {
 	// Messages
 	// AppendMessage assigns Seq atomically and returns the stored row.
 	AppendMessage(m Message) (Message, error)
+	AppendAttachmentMessage(m Message, data []byte, quota int64) (Message, error)
+	AttachmentData(messageID string) ([]byte, error)
+	AttachmentUsage(userID string, day int64) (int64, error)
+	AttachmentRetentionHours() (int, error)
+	SetAttachmentRetentionHours(hours int, audit AuditEntry) error
+	PurgeExpiredAttachments(now int64) error
 	MessageByID(id string) (Message, error)
 	// MessagesBefore returns up to limit messages with Seq < beforeSeq, ordered
 	// by Seq ascending. beforeSeq <= 0 means "the newest page".

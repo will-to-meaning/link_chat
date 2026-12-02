@@ -291,12 +291,16 @@ type UIState struct {
 	// Accounts is the account list on the sign-in stage.
 	Accounts views.AccountsModel
 	// Page is what the right-hand side shows (see pages.go).
-	Page            client.Page
-	composePasting  bool
-	composePasteCR  bool
-	overwriteDraft  bool
-	composeTipRoom  string
-	composeTipUntil time.Time
+	Page                 client.Page
+	composePasting       bool
+	composePasteCR       bool
+	composePaste         []rune
+	composePasteRoom     string
+	attachmentDialog     *attachmentDialog
+	nextAttachmentExpiry int64
+	overwriteDraft       bool
+	composeTipRoom       string
+	composeTipUntil      time.Time
 	// SettingsNav is where the user is in the settings page; it is kept when the
 	// page is left, so coming back returns to the same category.
 	SettingsNav views.SettingsNav
@@ -744,6 +748,13 @@ func (a *App) reportViewedChannel() {
 func (a *App) tick() {
 	a.mu.Lock()
 	a.tickVIPLocked()
+	if cv := a.st.Active(); a.page() == client.PageConversation && cv != nil {
+		a.refreshAttachmentQuota(cv)
+	}
+	if deadline := a.ui.nextAttachmentExpiry; deadline > 0 && deadline <= nowMillis() {
+		a.ui.nextAttachmentExpiry = 0
+		a.markDirty()
+	}
 	reconnect := false
 	// A sign-in countdown ends on its own; the panel must open up again without
 	// a keystroke (spec tui-chat-client / 倒计时结束后恢复).

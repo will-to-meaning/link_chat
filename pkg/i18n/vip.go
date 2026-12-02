@@ -7,6 +7,8 @@ var (
 	VIPCurrentPerks         = T{"当前权益", "Available perks"}
 	VIPThemePerk            = T{"专属主题 · 星夜、科技和雨夜可供所有账号预览，有效 VIP 可启用。", "VIP themes · Everyone can preview Starlight, Tech, and Rain. Active VIP members can enable them."}
 	VIPMessageColorPerk     = T{"消息文字颜色 · VIP 可用全部配色。普通账号可选默认、绿、蓝、红、灰、白。", "Message text colors · VIP unlocks the full palette. Standard accounts can choose default, green, blue, red, gray, or white."}
+	VIPAttachmentPerk       = T{"聊天附件 · VIP 单文件上限 20 MiB，普通账号上限 5 MiB。", "Chat attachments · Up to 20 MiB per file for VIP, or 5 MiB for standard accounts."}
+	VIPAttachmentDailyPerk  = T{"附件每日额度 · VIP 1 GiB，普通账号 10 MiB，UTC 零点重置。", "Daily attachment quota · 1 GiB for VIP and 10 MiB for standard accounts. Resets at midnight UTC."}
 	VIPPlannedChannels      = T{"频道权益（待上线）", "Channel perks (planned)"}
 	VIPChannelStandard      = T{"普通账号 · 永久公开频道 1 个，永久私有频道 5 个。", "Standard · 1 permanent public channel and 5 permanent private channels."}
 	VIPChannelMember        = T{"VIP · 永久公开频道 3 个，永久私有频道 10 个。", "VIP · 3 permanent public channels and 10 permanent private channels."}

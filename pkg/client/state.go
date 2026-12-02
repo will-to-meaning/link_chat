@@ -21,10 +21,11 @@ const MessageCacheLimit = 400
 type Conversation struct {
 	protocol.Conversation
 
-	Messages    []protocol.Message
-	Unread      int
-	Draft       []rune
-	FailedSends []FailedSend
+	Messages        []protocol.Message
+	Unread          int
+	Draft           []rune
+	FailedSends     []FailedSend
+	AttachmentDraft *AttachmentDraft
 
 	// HasMore is true while earlier history remains unfetched.
 	HasMore bool
@@ -37,6 +38,17 @@ type Conversation struct {
 	// lastPreview is the server-sent one-line preview, shown in the list until
 	// real messages are loaded.
 	lastPreview string
+}
+
+// AttachmentDraft is local to a conversation and survives an upload failure.
+type AttachmentDraft struct {
+	Path           string
+	File           protocol.Attachment
+	ClientMsgID    string
+	Sending        bool
+	Quota          *protocol.AttachmentQuotaStatus
+	QuotaLoading   bool
+	NextQuotaCheck time.Time
 }
 
 // FailedSend keeps an unsuccessful send separate from a newer draft.
@@ -53,6 +65,9 @@ func (c *Conversation) Preview() string {
 		m := c.Messages[len(c.Messages)-1]
 		if m.Deleted {
 			return ""
+		}
+		if m.Attachment != nil && strings.TrimSpace(m.Body) == "" {
+			return m.Attachment.Name
 		}
 		return m.Body
 	}

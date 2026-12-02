@@ -8,7 +8,69 @@ import (
 
 // Entries are applied in order. user_version is the number of migrations
 // committed, including the first migration from an unversioned database.
-var sqliteMigrations = []func(*sql.Tx) error{bootstrapSchema, addSimulationAccounts, indexMembersByUser, addVIP, addCaretTrials}
+var sqliteMigrations = []func(*sql.Tx) error{
+	bootstrapSchema,
+	addSimulationAccounts,
+	indexMembersByUser,
+	addVIP,
+	addCaretTrials,
+	addMessageAttachments,
+	addAttachmentRetention,
+}
+
+func addAttachmentRetention(tx *sql.Tx) error {
+	now := Now()
+	for _, migration := range []struct {
+		query string
+		args  []any
+	}{
+		{query: `ALTER TABLE message_attachments ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0`},
+		{query: `ALTER TABLE message_attachments ADD COLUMN purged INTEGER NOT NULL DEFAULT 0`},
+		{query: `CREATE INDEX attachment_expirations ON message_attachments(expires_at) WHERE purged = 0`},
+		{query: `CREATE TABLE attachment_policy (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			retention_hours INTEGER NOT NULL CHECK (retention_hours BETWEEN 1 AND 720)
+		)`},
+		{query: `INSERT INTO attachment_policy (id, retention_hours) VALUES (1, ?)`, args: []any{DefaultAttachmentRetentionHours}},
+		{query: `CREATE TABLE attachment_daily_usage (
+			day INTEGER NOT NULL,
+			user_id TEXT NOT NULL,
+			bytes INTEGER NOT NULL,
+			PRIMARY KEY (day, user_id)
+		)`},
+		{query: `UPDATE message_attachments SET expires_at = ?`, args: []any{now + DefaultAttachmentRetentionHours*3600000}},
+	} {
+		if _, err := tx.Exec(migration.query, migration.args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func addMessageAttachments(tx *sql.Tx) error {
+	// Early 8.0.0 builds already created these objects on fresh databases,
+	// but still recorded schema version 5.
+	for _, stmt := range []string{
+		`CREATE TABLE IF NOT EXISTS message_attachments (
+			message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+			author_id TEXT NOT NULL,
+			name TEXT NOT NULL,
+			size INTEGER NOT NULL,
+			content_type TEXT NOT NULL,
+			data BLOB NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS message_attachments_author ON message_attachments(author_id)`,
+		`CREATE TRIGGER IF NOT EXISTS message_attachment_deleted AFTER UPDATE OF deleted ON messages
+			WHEN new.deleted <> 0 BEGIN
+			DELETE FROM message_attachments WHERE message_id = new.id;
+		END`,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func indexMembersByUser(tx *sql.Tx) error {
 	_, err := tx.Exec(`CREATE INDEX IF NOT EXISTS members_by_user ON members(user_id, conversation_id)`)

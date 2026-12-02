@@ -862,16 +862,9 @@ func (s *Server) opMessageSend(c *Conn, id string, p protocol.ReqPayload) {
 	}
 	// The DM stays after a friendship ends, but writing to it needs the
 	// friendship back.
-	if cv.Kind == protocol.KindDM {
-		for _, m := range cv.MemberIDs {
-			if m == uid {
-				continue
-			}
-			if ok, _ := s.st.AreFriends(uid, m); !ok {
-				s.fail(c, id, protocol.NewErrorCode(protocol.CodeNotFriends))
-				return
-			}
-		}
+	if !s.canWriteDM(cv, uid) {
+		s.fail(c, id, protocol.NewErrorCode(protocol.CodeNotFriends))
+		return
 	}
 
 	messageID := newID("m_")
@@ -898,7 +891,23 @@ func (s *Server) opMessageSend(c *Conn, id string, p protocol.ReqPayload) {
 	if stored.ID != messageID {
 		return
 	}
+	s.announceMessage(uid, cv, pm)
+}
 
+func (s *Server) canWriteDM(cv storage.Conversation, uid string) bool {
+	if cv.Kind == protocol.KindDM {
+		for _, memberID := range cv.MemberIDs {
+			if memberID != uid {
+				if ok, _ := s.st.AreFriends(uid, memberID); !ok {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func (s *Server) announceMessage(uid string, cv storage.Conversation, pm protocol.Message) {
 	f, err := protocol.NewEvent(protocol.EvMessage, protocol.MessageEvent{Message: pm})
 	if err == nil {
 		s.hub.broadcast(cv.ID, f)
@@ -1115,7 +1124,7 @@ func (s *Server) toProtocolMessage(m storage.Message) protocol.Message {
 }
 
 func messageWithAuthor(m storage.Message, name, avatar, color string) protocol.Message {
-	return protocol.Message{
+	pm := protocol.Message{
 		ID:             m.ID,
 		ConversationID: m.ConversationID,
 		Seq:            m.Seq,
@@ -1129,6 +1138,10 @@ func messageWithAuthor(m storage.Message, name, avatar, color string) protocol.M
 		Deleted:        m.Deleted,
 		ClientMsgID:    m.ClientMsgID,
 	}
+	if part := m.Attachment; !m.Deleted && part != nil {
+		pm.Attachment = &protocol.Attachment{Name: part.Name, Size: part.Size, Type: part.Type, ExpiresAt: part.ExpiresAt}
+	}
+	return pm
 }
 
 // ---------- error helpers ----------

@@ -340,11 +340,25 @@ func (a *App) renderTranscriptAndComposer(main widget.Rect, nameInFlight bool) {
 	inputLines := wrappedLineCount(a.st.InputText(), main.W-6)
 	trRect, compRect := views.ComposerRect(main, inputLines)
 	now := nowTime()
+	cv := a.st.Active()
+	var quotaRect widget.Rect
+	a.ui.nextAttachmentExpiry = 0
+	if cv != nil {
+		if tr := a.tr.Load(); cv.AttachmentDraft != nil && tr != nil && tr.SupportsAttachmentDailyQuota() && trRect.H > 2 {
+			trRect, quotaRect = trRect.TakeBottom(1)
+		}
+		for _, msg := range cv.Messages {
+			if part := msg.Attachment; part != nil && !msg.Deleted && part.ExpiresAt > now.UnixMilli() &&
+				(a.ui.nextAttachmentExpiry == 0 || part.ExpiresAt < a.ui.nextAttachmentExpiry) {
+				a.ui.nextAttachmentExpiry = part.ExpiresAt
+			}
+		}
+	}
 	flight := a.messageFlight(main, now)
 
 	tr := views.Transcript{T: a.tokens}
 	total := tr.Render(a.scr, trRect, views.TranscriptModel{
-		Conversation:     a.st.Active(),
+		Conversation:     cv,
 		UserID:           a.st.UserID,
 		ScrollFromBottom: a.ui.Scroll,
 		Now:              nowMillis(),
@@ -402,6 +416,27 @@ func (a *App) renderTranscriptAndComposer(main widget.Rect, nameInFlight bool) {
 		Elapsed:      now.Sub(a.anim.shimmerStart),
 		Depth:        a.animDepth(),
 	}, a.lang)
+	if cv != nil && cv.AttachmentDraft != nil && compRect.H > 0 {
+		draft := cv.AttachmentDraft
+		label := i18n.AttachmentPending
+		if draft.Sending {
+			label = i18n.AttachmentSending
+		}
+		widget.NewCanvas(a.scr, a.tokens, compRect.Row(0)).Text(2, 0,
+			label.F(a.lang, views.AttachmentLabel(draft.File)), a.tokens.Accented())
+		if !quotaRect.Empty() {
+			text, style := i18n.AttachmentQuotaMissing.Get(a.lang), a.tokens.Faint()
+			if quota := draft.Quota; quota != nil {
+				text = i18n.AttachmentQuotaLabel.F(a.lang, views.AttachmentSize(quota.Limit), views.AttachmentSize(quota.Remaining))
+				if draft.File.Size > quota.Remaining {
+					style = a.tokens.WarningStyle()
+				}
+			} else if draft.QuotaLoading {
+				text = i18n.AttachmentQuotaLoading.Get(a.lang)
+			}
+			widget.NewCanvas(a.scr, a.tokens, quotaRect).Text(2, 0, text, style)
+		}
+	}
 	if flight != nil {
 		var protected widget.Rect
 		if len(input) > 0 {
@@ -440,6 +475,8 @@ func (a *App) renderDialog(w, h int) {
 		d.RenderLogout(a.scr, w, h, a.ui.Logout, a.lang)
 	case views.DialogSessionReplaced:
 		d.RenderSessionReplaced(a.scr, w, h, a.ui.SessionReplaced, a.lang)
+	case views.DialogAttachment:
+		d.RenderAttachment(a.scr, w, h, a.attachmentDialogModel())
 	case views.DialogAccounts:
 		m := a.ui.Accounts
 		m.Accounts = a.accountEntries()

@@ -23,6 +23,10 @@ func (a *App) sendDraft(ctx context.Context, retry bool) {
 	if a.st.State != client.StateReady || tr == nil || cv == nil || a.st.Muted(nowTime().UnixMilli()) {
 		return
 	}
+	if draft := cv.AttachmentDraft; draft != nil && (!retry || draft.ClientMsgID != "") {
+		a.sendAttachmentLocked(ctx, tr, cv, draft)
+		return
+	}
 
 	text := a.st.InputText()
 	req := protocol.SendMessageReq{ConversationID: cv.ID, Body: text}
