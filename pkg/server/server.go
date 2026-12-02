@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -46,14 +47,18 @@ type Server struct {
 
 	httpSrv *http.Server
 
-	shutdownOnce  sync.Once
-	shuttingDown  chan struct{}
-	shutdownPhase atomic.Uint32
+	shutdownOnce       sync.Once
+	shuttingDown       chan struct{}
+	shutdownPhase      atomic.Uint32
+	shutdownForced     atomic.Bool
+	shutdownJobsLate   atomic.Bool
+	checkpointFailed   atomic.Bool
+	shutdownErr        error
+	stopExpirationJobs func()
 
-	// conns tracks live connection handlers so Shutdown can wait for them.
-	// Without this the process (or a test) can close storage while a request is
-	// still writing to it.
-	conns     sync.WaitGroup
+	// Track every request, including upgraded sockets, until its handler has
+	// returned. Closing a transport does not stop a write already in progress.
+	requests  sync.WaitGroup
 	connMu    sync.Mutex
 	liveConns map[*Conn]struct{}
 	// Channel mutations share ordering so join authorization and discovery
@@ -113,7 +118,24 @@ func (s *Server) Handler() http.Handler {
 		s.adminRoutes(mux)
 		s.adminPages(mux)
 	}
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.connMu.Lock()
+		select {
+		case <-s.shuttingDown:
+			s.connMu.Unlock()
+			if r.URL.Path == "/healthz" || r.URL.Path == "/ws" {
+				http.Error(w, "shutting down", http.StatusServiceUnavailable)
+			} else {
+				writeErr(w, http.StatusServiceUnavailable, protocol.CodeShuttingDown)
+			}
+			return
+		default:
+			s.requests.Add(1)
+			s.connMu.Unlock()
+		}
+		defer s.requests.Done()
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // ListenAndServe runs until ctx is cancelled, then shuts down gracefully.
@@ -129,9 +151,15 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		defer expirationJobs.Done()
 		s.watchAttachmentExpirations(expirations)
 	}()
-	defer func() {
+	stopJobs := func() {
 		stopExpirations()
 		expirationJobs.Wait()
+	}
+	defer func() {
+		stopExpirations()
+		if s.ShutdownPhase() != ShutdownGraceExpired {
+			expirationJobs.Wait()
+		}
 	}()
 
 	httpSrv := &http.Server{
@@ -148,6 +176,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	default:
 	}
 	s.httpSrv = httpSrv
+	s.stopExpirationJobs = stopJobs
 	s.connMu.Unlock()
 
 	errCh := make(chan error, 1)
@@ -182,12 +211,36 @@ const (
 	ShutdownNotifying
 	ShutdownStoppingHTTP
 	ShutdownDraining
+	ShutdownStoppingJobs
 	ShutdownDrained
+	ShutdownSyncingStorage
+	ShutdownClosingStorage
+	ShutdownStorageClosed
+	ShutdownStorageFailed
 	ShutdownGraceExpired
 )
 
+var (
+	ErrShutdownIncomplete = errors.New("shutdown could not finish after closing transports")
+	ErrShutdownForced     = errors.New("shutdown exceeded its grace period")
+)
+
+type ShutdownStatus struct {
+	Phase            ShutdownPhase
+	Forced           bool
+	JobsLate         bool
+	CheckpointFailed bool
+}
+
 func (s *Server) ShutdownPhase() ShutdownPhase {
 	return ShutdownPhase(s.shutdownPhase.Load())
+}
+
+func (s *Server) ShutdownStatus() ShutdownStatus {
+	return ShutdownStatus{
+		Phase: s.ShutdownPhase(), Forced: s.shutdownForced.Load(),
+		JobsLate: s.shutdownJobsLate.Load(), CheckpointFailed: s.checkpointFailed.Load(),
+	}
 }
 
 // Shutdown stops accepting connections, tells clients to go away, waits for the
@@ -199,6 +252,7 @@ func (s *Server) Shutdown() error {
 		s.connMu.Lock()
 		close(s.shuttingDown)
 		httpSrv := s.httpSrv
+		stopExpirationJobs := s.stopExpirationJobs
 		connections := make([]*Conn, 0, len(s.liveConns))
 		for c := range s.liveConns {
 			connections = append(connections, c)
@@ -217,6 +271,7 @@ func (s *Server) Shutdown() error {
 		s.shutdownPhase.Store(uint32(ShutdownStoppingHTTP))
 		if httpSrv != nil {
 			if err := httpSrv.Shutdown(ctx); err != nil {
+				s.shutdownForced.Store(true)
 				s.log.Warn("http shutdown incomplete", "err", err)
 				_ = httpSrv.Close()
 			}
@@ -229,31 +284,104 @@ func (s *Server) Shutdown() error {
 		done := make(chan struct{})
 		s.shutdownPhase.Store(uint32(ShutdownDraining))
 		go func() {
-			s.conns.Wait()
+			s.requests.Wait()
 			close(done)
 		}()
-		select {
-		case <-done:
-			s.shutdownPhase.Store(uint32(ShutdownDrained))
-			s.log.Info("all connections drained")
-		case <-ctx.Done():
-			s.shutdownPhase.Store(uint32(ShutdownGraceExpired))
-			s.log.Warn("shutdown grace expired with connections still open")
+		if !waitShutdown(ctx, done) {
+			s.shutdownForced.Store(true)
+			s.log.Warn("shutdown grace expired; closing remaining transports")
 			for _, c := range connections {
 				c.close()
 			}
-		}
-		for _, done := range []<-chan struct{}{simulationDone, simulationDeletionDone} {
-			if done != nil {
-				select {
-				case <-done:
-				case <-ctx.Done():
-					s.log.Warn("simulation still stopping after shutdown grace")
-				}
+			// A request may still be committing after its socket closes.
+			forcedWait := time.NewTimer(2 * time.Second)
+			defer forcedWait.Stop()
+			select {
+			case <-done:
+			case <-forcedWait.C:
+				s.shutdownPhase.Store(uint32(ShutdownGraceExpired))
+				s.shutdownErr = ErrShutdownIncomplete
+				return
 			}
 		}
-		s.hub.Close()
+		s.log.Info("all request handlers drained")
+		s.shutdownPhase.Store(uint32(ShutdownStoppingJobs))
+		jobsDone := make(chan struct{})
+		go func() {
+			defer close(jobsDone)
+			if stopExpirationJobs != nil {
+				stopExpirationJobs()
+			}
+			for _, done := range []<-chan struct{}{simulationDone, simulationDeletionDone} {
+				if done != nil {
+					<-done
+				}
+			}
+			s.hub.Close()
+		}()
+		if !s.waitForShutdownJobs(ctx, jobsDone) {
+			s.shutdownPhase.Store(uint32(ShutdownGraceExpired))
+			s.shutdownErr = ErrShutdownIncomplete
+			return
+		}
+		s.shutdownPhase.Store(uint32(ShutdownDrained))
 	})
+	return s.shutdownErr
+}
+
+func (s *Server) waitForShutdownJobs(ctx context.Context, done <-chan struct{}) bool {
+	if waitShutdown(ctx, done) {
+		return true
+	}
+	s.shutdownJobsLate.Store(true)
+	s.log.Warn("shutdown grace expired while stopping background jobs")
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+func waitShutdown(ctx context.Context, done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+// CloseStorage checkpoints committed WAL pages and then closes the database.
+// The command calls it after ListenAndServe has finished draining all writers.
+func (s *Server) CloseStorage() error {
+	if s.ShutdownPhase() != ShutdownDrained {
+		return ErrShutdownIncomplete
+	}
+	s.shutdownPhase.Store(uint32(ShutdownSyncingStorage))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	err := s.st.Checkpoint(ctx)
+	cancel()
+	if err != nil {
+		s.checkpointFailed.Store(true)
+		s.log.Warn("SQLite checkpoint incomplete; continuing to close storage", "err", err)
+	}
+	s.shutdownPhase.Store(uint32(ShutdownClosingStorage))
+	if err := s.st.Close(); err != nil {
+		s.shutdownPhase.Store(uint32(ShutdownStorageFailed))
+		return errors.Join(ErrShutdownIncomplete, err)
+	}
+	s.shutdownPhase.Store(uint32(ShutdownStorageClosed))
+	if s.shutdownForced.Load() || s.shutdownJobsLate.Load() {
+		return ErrShutdownForced
+	}
 	return nil
 }
 
@@ -285,20 +413,6 @@ const maxInFlightPerConn = 8
 
 // handleWS upgrades a request into a chat connection.
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
-	// Net/http stops tracking the connection after the upgrade. Register under
-	// the same lock that closes admission so Wait cannot miss a late arrival.
-	s.connMu.Lock()
-	select {
-	case <-s.shuttingDown:
-		s.connMu.Unlock()
-		http.Error(w, "shutting down", http.StatusServiceUnavailable)
-		return
-	default:
-	}
-	s.conns.Add(1)
-	s.connMu.Unlock()
-	defer s.conns.Done()
-
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		// A terminal client is not a browser; the origin check only serves to
 		// stop drive-by browser connections, and a terminal client never sends

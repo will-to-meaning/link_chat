@@ -260,8 +260,7 @@ func (s *Server) adminNotifySanction(actor Actor, sc storage.Sanction) {
 
 // ---------- the stream ----------
 
-// apiEvents serves one Server-Sent Events stream. It is tracked in s.conns so
-// shutdown waits for it, and ends on shutdown, on the client going away, when
+// apiEvents serves one Server-Sent Events stream. It ends on shutdown, on the client going away, when
 // the account loses its access, or when it falls too far behind.
 func (s *Server) apiEvents(w http.ResponseWriter, r *http.Request, a adminSession) {
 	select {
@@ -275,9 +274,6 @@ func (s *Server) apiEvents(w http.ResponseWriter, r *http.Request, a adminSessio
 		writeErr(w, http.StatusInternalServerError, protocol.CodeInternal)
 		return
 	}
-	s.conns.Add(1)
-	defer s.conns.Done()
-
 	sub := &adminSub{uid: a.user.ID, ch: make(chan []byte, adminSubQueue), perms: a.perms, done: make(chan struct{})}
 	s.hub.addAdminSub(sub)
 	defer s.hub.removeAdminSub(sub)

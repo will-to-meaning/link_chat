@@ -3,6 +3,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -22,7 +23,7 @@ import (
 type Source interface {
 	SubscribeActivity(context.Context) <-chan server.Activity
 	LiveSnapshot() (server.LiveSnapshot, error)
-	ShutdownPhase() server.ShutdownPhase
+	ShutdownStatus() server.ShutdownStatus
 	DashboardConnections() []server.OnlineConn
 	DashboardVIPExpiries() (map[string]int64, error)
 	DashboardChannelCounts([]string) (map[string]server.LiveChannel, error)
@@ -177,14 +178,16 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 	}
 	drawCRT(screen, 0)
 	dirty := false
+	var shutdownErr error
 	for {
 		select {
 		case <-stop:
 			beginShutdown(time.Now())
 		case err := <-finished:
-			if err != nil {
+			if err != nil && !errors.Is(err, server.ErrShutdownIncomplete) && !errors.Is(err, server.ErrShutdownForced) {
 				return err
 			}
+			shutdownErr = err
 			now := time.Now()
 			beginShutdown(now)
 			transition.finished = now
@@ -195,7 +198,7 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 				if finished != nil {
 					return <-finished
 				}
-				return nil
+				return shutdownErr
 			}
 			switch event := ev.(type) {
 			case *tcell.EventResize:
@@ -311,7 +314,7 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 						display = paused
 					}
 					width, height := screen.Size()
-					pageHeight := max(1, paneContent(detailWorkspacePanes(width, height)[0].bounds).H)
+					pageHeight := max(1, paneContent(detailWorkspaceBounds(width, height)).H)
 					if display.page == noDetails && display.systemExpanded {
 						pageHeight = max(1, pageHeight-2)
 					}
@@ -357,8 +360,8 @@ func Run(ctx context.Context, screen tcell.Screen, src Source, logs *LogSink, op
 				if paused != nil {
 					display = paused
 				}
-				if transition.drawShutdown(screen, display, now, src.ShutdownPhase()) {
-					return nil
+				if transition.drawShutdown(screen, display, now, src.ShutdownStatus()) {
+					return shutdownErr
 				}
 				continue
 			}

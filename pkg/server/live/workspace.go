@@ -15,6 +15,8 @@ import (
 type workspacePane struct {
 	bounds widget.Rect
 	items  []widget.Rect
+	title  string
+	users  bool
 }
 
 type workspaceLayout struct {
@@ -22,10 +24,16 @@ type workspaceLayout struct {
 	activity        [4]widget.Rect
 }
 
-func detailWorkspacePanes(w, h int) []workspacePane {
-	return []workspacePane{{bounds: widget.Rect{X: 1, Y: 2, W: max(0, w-2), H: max(0, h-2)}}, {bounds: widget.Rect{W: w, H: 1}}}
+func detailWorkspacePanes(w, h int, title, statusTitle string) []workspacePane {
+	return []workspacePane{
+		{bounds: detailWorkspaceBounds(w, h), title: title},
+		{bounds: widget.Rect{W: w, H: 1}, title: statusTitle},
+	}
 }
 
+func detailWorkspaceBounds(w, h int) widget.Rect {
+	return widget.Rect{X: 1, Y: 2, W: max(0, w-2), H: max(0, h-2)}
+}
 func clipText(text string, width int) string {
 	text = singleLine(text)
 	if width <= 0 {

@@ -20,18 +20,25 @@ import (
 const (
 	crtDuration           = 480 * time.Millisecond
 	moduleDuration        = 720 * time.Millisecond
-	shutdownBackgroundEnd = 1420 * time.Millisecond
-	shutdownSweep         = 1550 * time.Millisecond
-	completionPause       = 130 * time.Millisecond
+	shutdownStepReadTime  = 300 * time.Millisecond
+	shutdownStepDonePause = 120 * time.Millisecond
+	shutdownPaneTime      = shutdownStepReadTime
+	shutdownPaneFold      = 90 * time.Millisecond
+	shutdownItemStep      = time.Second / 30
+	shutdownPanelsPercent = 90
+	shutdownCardHeight    = 12
+	completionPause       = 360 * time.Millisecond
 	shutdownCRT           = 250 * time.Millisecond
 	blackPause            = 65 * time.Millisecond
 )
 
 type dashboardTransition struct {
-	started, stopping, finished time.Time
-	curtainAt                   time.Time
-	progress                    int
-	background                  shutdownFrame
+	started, stopping, finished    time.Time
+	curtainAt                      time.Time
+	progress                       int
+	background                     shutdownFrame
+	serviceRows                    int
+	serviceStepAt, serviceResultAt time.Time
 }
 
 func fraction(elapsed, duration time.Duration) float64 {
@@ -52,7 +59,7 @@ func (t *dashboardTransition) drawStartup(screen tcell.Screen, d *dashboard, now
 }
 
 // drawShutdown returns true after the final black frame has been held.
-func (t *dashboardTransition) drawShutdown(screen tcell.Screen, d *dashboard, now time.Time, phase server.ShutdownPhase) bool {
+func (t *dashboardTransition) drawShutdown(screen tcell.Screen, d *dashboard, now time.Time, status server.ShutdownStatus) bool {
 	elapsed := max(0, now.Sub(t.stopping))
 	if !t.curtainAt.IsZero() && !now.Before(t.curtainAt) {
 		if d.still {
@@ -64,7 +71,7 @@ func (t *dashboardTransition) drawShutdown(screen tcell.Screen, d *dashboard, no
 	}
 
 	screen.Clear()
-	if !d.still {
+	if !d.still && t.serviceRows == 0 {
 		w, h := screen.Size()
 		if t.background.width != w || t.background.height != h || !t.background.captured {
 			t.background.capture(screen, d, t.stopping)
@@ -73,37 +80,35 @@ func (t *dashboardTransition) drawShutdown(screen tcell.Screen, d *dashboard, no
 		t.background.draw(screen, elapsed)
 	}
 
+	steps, sweeping := t.background.steps(elapsed, d.lang)
+	if d.still {
+		steps, sweeping = nil, false
+	}
 	done := !t.finished.IsZero()
-	target, detail := shutdownCheckpoint(phase, d.lang)
-	if done {
-		target, detail = 100, tr(d.lang, "通信与存储已关闭", "Connections and storage are closed")
-		if phase == server.ShutdownGraceExpired {
-			detail = tr(d.lang, "连接等待超时，存储已关闭", "Connection drain timed out. Storage is closed.")
+	presentationDone := done && !sweeping
+	var target int
+	if sweeping {
+		target = int(shutdownPanelsPercent * fraction(elapsed, t.background.duration))
+	} else {
+		progress, serviceSteps := shutdownServiceSteps(status, d.lang)
+		target = progress
+		if !d.still {
+			serviceSteps, presentationDone = t.showServiceSteps(now, serviceSteps, done)
+			if !presentationDone && len(serviceSteps) > 0 {
+				target = min(target, serviceSteps[len(serviceSteps)-1].progress)
+			}
+		}
+		steps = append(steps, serviceSteps...)
+		if target < 100 && !d.still {
+			target = shutdownPanelsPercent + (100-shutdownPanelsPercent)*target/100
 		}
 	}
-	// The sweep sets the presentation speed; the server still controls which
-	// checkpoint may be shown, including the final 100 percent.
-	clock := fraction(elapsed, max(shutdownSweep, t.background.duration))
-	visual := int(100 * (.64*clock + .36*anim.EaseOutCubic(clock)))
-	if d.still {
-		visual = target
-	}
-	t.progress = min(target, max(t.progress, visual))
-	if t.progress == 100 && t.curtainAt.IsZero() {
+	t.progress = max(t.progress, target)
+	if presentationDone && t.curtainAt.IsZero() {
 		t.curtainAt = now.Add(completionPause)
 	}
 
-	if !d.still && elapsed < t.background.duration {
-		// Keep the progress caption clear of the usernames and channel boxes
-		// until their own closing animations have finished.
-		w, h := screen.Size()
-		if h > 1 {
-			label := fmt.Sprintf(tr(d.lang, "正在关停 %d%% · %s", "Shutting down %d%% · %s"), t.progress, detail)
-			centerText(screen, 0, w, 1, label, accent.Bold(true))
-		}
-	} else {
-		drawShutdownProgress(screen, t.progress, detail, elapsed, !d.still, d.lang)
-	}
+	drawShutdownProgress(screen, t.progress, steps, elapsed, !d.still && !sweeping, d.lang)
 	screen.Show()
 	return false
 }
@@ -128,6 +133,8 @@ type shutdownUnit struct {
 
 type shutdownPane struct {
 	bounds       widget.Rect
+	title        string
+	users        bool
 	decor        []shutdownCell
 	items        []shutdownUnit
 	closeAt, end time.Duration
@@ -163,52 +170,114 @@ func (frame *shutdownFrame) capture(screen tcell.Screen, d *dashboard, stoppedAt
 	display := *d
 	display.links = nil
 	scene := display.paint(screen, stoppedAt)
-	userBounds := dashboardWorkspace(frame.width, frame.height).users
-	weight := func(p workspacePane) int {
-		if len(p.items) > 0 {
-			if p.bounds == userBounds {
-				return 4
-			}
-			return 3
-		}
-		return 1
-	}
-	totalWeight := 0
-	for _, pane := range scene {
-		if !pane.bounds.Empty() {
-			totalWeight += weight(pane)
-		}
-	}
 	rng := rand.New(rand.NewPCG(uint64(stoppedAt.UnixNano()), 0))
-	for i, p := range scene {
+	slot := shutdownPaneTime
+	for _, p := range scene {
 		if p.bounds.Empty() {
 			continue
 		}
-		pane := shutdownPane{bounds: p.bounds, decor: captureCells(screen, p.bounds, p.items)}
+		pane := shutdownPane{bounds: p.bounds, title: p.title, users: p.users, decor: captureCells(screen, p.bounds, p.items)}
 		for _, item := range p.items {
 			if cells := captureCells(screen, item, nil); len(cells) > 0 {
 				pane.items = append(pane.items, shutdownUnit{cells: cells})
 			}
 		}
-		if i == 0 {
+		if pane.users {
 			rng.Shuffle(len(pane.items), func(a, b int) { pane.items[a], pane.items[b] = pane.items[b], pane.items[a] })
+		} else if len(pane.items) > 0 {
+			slot = max(slot, shutdownPaneFold+time.Duration(len(pane.items)+1)*shutdownItemStep)
 		}
-		allocated := shutdownBackgroundEnd * time.Duration(weight(p)) / time.Duration(totalWeight)
-		closeDuration := allocated
-		if len(pane.items) > 0 {
-			closeDuration = 140 * time.Millisecond
-			step := max(time.Second/30, (allocated-closeDuration)/time.Duration(len(pane.items)+1))
-			for j := range pane.items {
-				pane.items[j].until = frame.duration + time.Duration(j+1)*step
-			}
-			pane.closeAt = frame.duration + time.Duration(len(pane.items)+1)*step
-		} else {
-			pane.closeAt = frame.duration
-		}
-		pane.end = pane.closeAt + closeDuration
 		frame.panes = append(frame.panes, pane)
+	}
+	for i := range frame.panes {
+		pane := &frame.panes[i]
+		duration := slot
+		if pane.users {
+			needed := shutdownPaneFold + time.Duration(len(pane.items)+1)*shutdownItemStep
+			duration = min(3*slot, max(slot, needed))
+		}
+		pane.closeAt = frame.duration
+		if len(pane.items) > 0 {
+			steps := time.Duration(len(pane.items) + 1)
+			pane.closeAt += duration - shutdownPaneFold
+			for j := range pane.items {
+				pane.items[j].until = frame.duration + (duration-shutdownPaneFold)*time.Duration(j+1)/steps
+			}
+		}
+		pane.end = frame.duration + duration
 		frame.duration = pane.end
 	}
+}
+
+type shutdownStepState int
+
+const (
+	shutdownStepActive shutdownStepState = iota
+	shutdownStepDone
+	shutdownStepTimedOut
+	shutdownStepWarning
+	shutdownStepFailed
+)
+
+type shutdownStep struct {
+	label        string
+	pendingLabel string
+	state        shutdownStepState
+	progress     int
+}
+
+// Keep the presentation one step at a time even when teardown has already
+// advanced by several stages. The real result still controls when a line can
+// stop showing an ellipsis.
+func (t *dashboardTransition) showServiceSteps(now time.Time, steps []shutdownStep, finished bool) ([]shutdownStep, bool) {
+	if t.serviceRows == 0 {
+		t.serviceRows, t.serviceStepAt = 1, now
+	}
+	if t.serviceRows < len(steps) && !t.serviceResultAt.IsZero() && now.Sub(t.serviceResultAt) >= shutdownStepDonePause {
+		t.serviceRows++
+		t.serviceStepAt, t.serviceResultAt = now, time.Time{}
+	}
+	shown := steps[:min(t.serviceRows, len(steps))]
+	current := &shown[len(shown)-1]
+	if current.state != shutdownStepActive && now.Sub(t.serviceStepAt) >= shutdownStepReadTime {
+		if t.serviceResultAt.IsZero() {
+			t.serviceResultAt = now
+		}
+	} else {
+		if current.pendingLabel != "" {
+			current.label = current.pendingLabel
+		}
+		current.state = shutdownStepActive
+	}
+	return shown, finished && len(shown) == len(steps) && current.state != shutdownStepActive
+}
+
+func (frame shutdownFrame) steps(elapsed time.Duration, lang i18n.Lang) ([]shutdownStep, bool) {
+	steps := make([]shutdownStep, 0, len(frame.panes))
+	for _, pane := range frame.panes {
+		if elapsed < pane.end {
+			return append(steps, shutdownStep{label: pane.detail(elapsed, lang)}), true
+		}
+		steps = append(steps, shutdownStep{label: pane.title, state: shutdownStepDone})
+	}
+	return steps, false
+}
+
+func (pane shutdownPane) detail(elapsed time.Duration, lang i18n.Lang) string {
+	if len(pane.items) == 0 || elapsed >= pane.closeAt {
+		return pane.title
+	}
+	removed := 0
+	for _, item := range pane.items {
+		if elapsed >= item.until {
+			removed++
+		}
+	}
+	label := tr(lang, "正在移除频道 %d/%d", "Removing channels %d/%d")
+	if pane.users {
+		label = tr(lang, "正在移除用户 %d/%d", "Removing users %d/%d")
+	}
+	return fmt.Sprintf(label, removed, len(pane.items))
 }
 
 func (frame shutdownFrame) draw(screen tcell.Screen, elapsed time.Duration) {
@@ -232,70 +301,139 @@ func (frame shutdownFrame) draw(screen tcell.Screen, elapsed time.Duration) {
 		}
 	}
 }
-func shutdownCheckpoint(phase server.ShutdownPhase, lang i18n.Lang) (int, string) {
-	switch phase {
-	case server.ShutdownNotifying:
-		return 22, tr(lang, "通知客户端并停止接收新连接", "Notifying clients and stopping new connections")
-	case server.ShutdownStoppingHTTP:
-		return 42, tr(lang, "正在关闭 HTTP 监听", "Closing the HTTP listener")
-	case server.ShutdownDraining:
-		return 72, tr(lang, "等待现有连接和请求退出", "Waiting for connections and requests to finish")
-	case server.ShutdownDrained:
-		return 95, tr(lang, "连接已退出，正在关闭数据存储", "Connections closed. Closing storage.")
-	case server.ShutdownGraceExpired:
-		return 95, tr(lang, "连接等待超时，正在关闭数据存储", "Connection drain timed out. Closing storage.")
-	default:
-		return 10, tr(lang, "正在准备关停", "Preparing shutdown")
+func shutdownServiceSteps(status server.ShutdownStatus, lang i18n.Lang) (int, []shutdownStep) {
+	phase := status.Phase
+	aborted := phase == server.ShutdownGraceExpired
+	if aborted {
+		phase = server.ShutdownDraining
+		if status.JobsLate {
+			phase = server.ShutdownStoppingJobs
+		}
 	}
+	stages := []struct {
+		phase    server.ShutdownPhase
+		progress int
+		label    string
+	}{
+		{server.ShutdownRunning, 10, tr(lang, "准备关停", "Prepare shutdown")},
+		{server.ShutdownNotifying, 22, tr(lang, "通知客户端", "Notify clients")},
+		{server.ShutdownStoppingHTTP, 42, tr(lang, "关闭 HTTP 监听", "Close HTTP listener")},
+		{server.ShutdownDraining, 72, tr(lang, "等待现有连接退出", "Drain connections")},
+		{server.ShutdownStoppingJobs, 82, tr(lang, "停止后台任务", "Stop background jobs")},
+		{server.ShutdownSyncingStorage, 95, tr(lang, "同步 SQLite 写入", "Checkpoint SQLite writes")},
+		{server.ShutdownClosingStorage, 99, tr(lang, "关闭数据库", "Close database")},
+	}
+	var steps []shutdownStep
+	progress := 10
+	for _, stage := range stages {
+		if phase < stage.phase {
+			break
+		}
+		progress = stage.progress
+		step := shutdownStep{label: stage.label, progress: stage.progress}
+		if phase > stage.phase {
+			step.state = shutdownStepDone
+		}
+		if status.Forced && stage.phase == server.ShutdownDraining {
+			step.pendingLabel = step.label
+			step.label = tr(lang, "连接等待超时", "Connection drain timed out")
+			step.state = shutdownStepTimedOut
+		}
+		if status.JobsLate && stage.phase == server.ShutdownStoppingJobs {
+			step.pendingLabel = step.label
+			step.label = tr(lang, "后台任务等待超时", "Background jobs exceeded grace period")
+			step.state = shutdownStepTimedOut
+		}
+		if status.CheckpointFailed && stage.phase == server.ShutdownSyncingStorage {
+			step.pendingLabel = step.label
+			step.label = tr(lang, "SQLite 同步未完成", "SQLite checkpoint incomplete")
+			step.state = shutdownStepWarning
+		}
+		if phase == server.ShutdownStorageFailed && stage.phase == server.ShutdownClosingStorage {
+			step.state = shutdownStepFailed
+		}
+		steps = append(steps, step)
+	}
+	if aborted {
+		return 89, append(steps, shutdownStep{
+			label: tr(lang, "关停超时，仍有操作未排空", "Shutdown deadline exceeded"),
+			state: shutdownStepFailed, progress: 89,
+		})
+	}
+	if phase == server.ShutdownStorageClosed {
+		progress = 100
+	}
+	return progress, steps
 }
 
-func drawShutdownProgress(screen tcell.Screen, percent int, detail string, elapsed time.Duration, moving bool, lang i18n.Lang) {
+func drawShutdownProgress(screen tcell.Screen, percent int, steps []shutdownStep, elapsed time.Duration, waitingPulse bool, lang i18n.Lang) {
 	w, h := screen.Size()
 	if w < 1 || h < 1 {
 		return
 	}
-	middle := h / 2
-	title := fmt.Sprintf(tr(lang, "正在关停  %d%%", "Shutting down  %d%%"), percent)
-	if percent == 100 {
-		title = tr(lang, "关停完成  100%", "Shutdown complete  100%")
-	}
-	if h < 7 || w < 16 {
-		centerText(screen, 0, w, max(0, middle-1), title, accent.Bold(true))
-		if h >= 2 {
-			centerText(screen, 0, w, middle, detail, bright)
-		}
+	if w < 16 || h == 1 {
+		centerText(screen, 0, w, h/2, fmt.Sprintf("%d%%", percent), accent.Bold(true))
 		return
 	}
 
-	background := dashboardBlack
 	withCard := func(style tcell.Style) tcell.Style {
-		return style.Background(background)
+		return style.Background(dashboardBlack)
 	}
-	cardWidth := min(58, w-4)
+	cardWidth := min(58, w-2)
 	cardX := (w - cardWidth) / 2
+	cardHeight := min(shutdownCardHeight, h)
+	top := (h - cardHeight) / 2
+	barY := top
+	if cardHeight >= 4 {
+		barY++
+	}
 	card := withCard(tcell.StyleDefault)
-	for y := middle - 3; y <= middle+3; y++ {
+	for y := top; y < top+cardHeight; y++ {
 		screen.PutStrStyled(cardX, y, strings.Repeat(" ", cardWidth), card)
 	}
-	centerText(screen, cardX, cardWidth, middle-2, title, withCard(accent.Bold(true)))
-	barWidth := cardWidth - 8
-	barX := (w - barWidth) / 2
+	barWidth := cardWidth - 9
+	barX := cardX + 2
 	track := withCard(tcell.StyleDefault.Foreground(tcell.NewHexColor(0x415469)))
-	drawRule(screen, barX, middle, barWidth, track)
+	drawRule(screen, barX, barY, barWidth, track)
+	screen.PutStrStyled(cardX+cardWidth-6, barY, fmt.Sprintf("%4d%%", percent), withCard(accent.Bold(true)))
 	filled := barWidth * percent / 100
 	if filled > 0 {
-		drawRule(screen, barX, middle, filled-1, withCard(accent.Bold(true)))
-		drawRule(screen, barX+filled-1, middle, 1, withCard(bright.Bold(true)))
+		drawRule(screen, barX, barY, filled-1, withCard(accent.Bold(true)))
+		drawRule(screen, barX+filled-1, barY, 1, withCard(bright.Bold(true)))
 	}
-	if moving && elapsed >= shutdownSweep && percent < 100 && filled < barWidth {
+	if waitingPulse && percent < 100 && filled < barWidth {
 		// A low-contrast pulse indicates a live wait on the unfilled track.
 		remaining := barWidth - filled
 		head := int(elapsed/(65*time.Millisecond)) % remaining
-		drawRule(screen, barX+filled+head, middle, 1, withCard(muted))
+		drawRule(screen, barX+filled+head, barY, 1, withCard(muted))
 	}
-	centerText(screen, cardX, cardWidth, middle+1, detail, withCard(bright))
-	if percent < 100 {
-		centerText(screen, cardX, cardWidth, middle+2, fmt.Sprintf(tr(lang, "已用时 %.1f 秒", "Elapsed %.1f s"), elapsed.Seconds()), withCard(muted))
+	firstRow := barY + 1
+	if cardHeight >= 5 {
+		firstRow++
+	}
+	visible := top + cardHeight - firstRow
+	for i, step := range steps[max(0, len(steps)-visible):] {
+		labelStyle := withCard(bright)
+		status, statusStyle := "...", withCard(accent.Bold(true))
+		switch step.state {
+		case shutdownStepDone:
+			status = tr(lang, " 完成", " DONE")
+			statusStyle = withCard(tcell.StyleDefault.Foreground(tcell.ColorLightGreen).Bold(true))
+			labelStyle = withCard(muted)
+		case shutdownStepTimedOut:
+			status = tr(lang, " 超时", " TIMEOUT")
+			statusStyle = withCard(tcell.StyleDefault.Foreground(tcell.ColorYellow))
+		case shutdownStepWarning:
+			status = tr(lang, " 注意", " WARN")
+			statusStyle = withCard(tcell.StyleDefault.Foreground(tcell.ColorYellow))
+		case shutdownStepFailed:
+			status = tr(lang, " 失败", " FAILED")
+			statusStyle = withCard(tcell.StyleDefault.Foreground(tcell.ColorRed).Bold(true))
+		}
+		y := firstRow + i
+		label := clipText(step.label, cardWidth-4-uniseg.StringWidth(status))
+		screen.PutStrStyled(barX, y, label, labelStyle)
+		screen.PutStrStyled(barX+uniseg.StringWidth(label), y, status, statusStyle)
 	}
 }
 

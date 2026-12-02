@@ -274,6 +274,7 @@ type Storage interface {
 	RedeemBenefitCode(userID, code string) (BenefitRedemption, error)
 	MergeVIPSettings(userID string, patch map[string]string, requiresVIP bool) (map[string]string, VIPStatus, error)
 	Ping(ctx context.Context) error
+	Checkpoint(ctx context.Context) error
 	// Users
 	CreateUser(u User) error
 	EnsureSimulationUsers(users []User, runID string) (SimulationBatch, error)

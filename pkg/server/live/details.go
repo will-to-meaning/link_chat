@@ -159,7 +159,7 @@ func (d *dashboard) filteredLogs() (string, []string) {
 func (d *dashboard) drawDetails(screen tcell.Screen, now time.Time, headerRight, w, h int) {
 	title, rows := d.detailRows(now)
 	put(screen, 1, 0, headerRight, accent.Bold(true), title)
-	bounds := detailWorkspacePanes(w, h)[0].bounds
+	bounds := detailWorkspaceBounds(w, h)
 	body := paneContent(bounds)
 	if body.Empty() {
 		return

@@ -94,8 +94,15 @@ func serveReloading(ctx context.Context, load func() (server.Config, error), con
 		if err == nil {
 			restart, err = runService(ctx, cfg, configPath, dataOverride, startupError, plain)
 		}
+		if restart && ctx.Err() == nil && errors.Is(err, server.ErrShutdownForced) {
+			// A timed-out transport was forced closed, but storage has safely
+			// drained and closed. The requested restart can still proceed.
+			fmt.Fprintln(os.Stderr, "link-chat-server:", err)
+			err = nil
+		}
 		if err != nil {
-			if lastConfig != nil && ctx.Err() == nil {
+			if lastConfig != nil && ctx.Err() == nil && !errors.Is(err, server.ErrShutdownIncomplete) &&
+				!errors.Is(err, server.ErrShutdownForced) {
 				startupError = err.Error()
 				fmt.Fprintln(os.Stderr, "link-chat-server: restart failed, restoring previous running configuration:", err)
 				fallback, lastConfig = lastConfig, nil
@@ -129,7 +136,12 @@ func runService(parent context.Context, cfg server.Config, configPath, dataOverr
 	if err != nil {
 		return false, err
 	}
-	defer lock.Release()
+	releaseLock := true
+	defer func() {
+		if releaseLock {
+			_ = lock.Release()
+		}
+	}()
 
 	// The admin overview shows the last lines of the same log, formatted the
 	// same way but without colour.
@@ -151,7 +163,6 @@ func runService(parent context.Context, cfg server.Config, configPath, dataOverr
 		plainLogger.Error("open storage", "err", err)
 		return false, err
 	}
-	defer st.Close()
 	ctx, stop := context.WithCancel(parent)
 	defer stop()
 
@@ -187,18 +198,32 @@ func runService(parent context.Context, cfg server.Config, configPath, dataOverr
 		"max_message_bytes", cfg.MaxMessageBytes,
 	)
 
+	serve := func() error {
+		serveErr := srv.ListenAndServe(ctx)
+		if errors.Is(serveErr, server.ErrShutdownIncomplete) {
+			return serveErr
+		}
+		if err := srv.Shutdown(); err != nil {
+			// The process exits without touching storage while writers remain.
+			return errors.Join(serveErr, err)
+		}
+		if serveErr != nil {
+			return errors.Join(serveErr, st.Close())
+		}
+		return srv.CloseStorage()
+	}
 	if screen == nil {
-		err = srv.ListenAndServe(ctx)
+		err = serve()
 	} else {
 		finished := make(chan error, 1)
 		go func() {
-			serveErr := srv.ListenAndServe(ctx)
-			finished <- errors.Join(serveErr, st.Close())
+			finished <- serve()
 		}()
 		err = live.Run(ctx, screen, srv, logs, openBrowser, stop, finished)
 		slog.SetDefault(plainLogger)
 	}
 	if err != nil {
+		releaseLock = !errors.Is(err, server.ErrShutdownIncomplete)
 		return restart.Load(), err
 	}
 	plainLogger.Info("bye")

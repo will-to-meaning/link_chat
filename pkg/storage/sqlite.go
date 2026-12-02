@@ -266,6 +266,18 @@ func (s *sqlStore) Close() error {
 	return s.closeErr
 }
 
+func (s *sqlStore) Checkpoint(ctx context.Context) error {
+	var busy, pages, checkpointed int
+	err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &pages, &checkpointed)
+	if err != nil {
+		return mapErr(err)
+	}
+	if busy != 0 || pages != checkpointed {
+		return fmt.Errorf("%w: SQLite checkpoint incomplete (%d/%d pages)", ErrUnavailable, checkpointed, pages)
+	}
+	return nil
+}
+
 // withTx runs fn in one write transaction and commits it, rolling back when fn
 // fails. Errors come back already mapped.
 func (s *sqlStore) withTx(fn func(*sql.Tx) error) error {

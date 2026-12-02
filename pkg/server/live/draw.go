@@ -97,13 +97,14 @@ func (d *dashboard) paint(screen tcell.Screen, now time.Time) []workspacePane {
 	stats := fmt.Sprintf(tr(d.lang, " v%s  │  在线 %d/%d  │  %s", " v%s  │  Online %d/%d  │  %s"),
 		d.stats.Version, online, len(d.users), vip)
 	topRight := d.drawDashboardTools(screen, w, now, 3+uniseg.StringWidth(title+stats))
+	statusTitle := tr(d.lang, "状态栏", "status bar")
 	if d.page != noDetails {
 		d.drawDetails(screen, now, topRight, w, h)
-		return detailWorkspacePanes(w, h)
+		return detailWorkspacePanes(w, h, tr(d.lang, "详情面板", "details panel"), statusTitle)
 	}
 	if d.systemExpanded {
 		put(screen, 1, 0, topRight, accent.Bold(true), tr(d.lang, "系统日志", "System logs"))
-		panes := detailWorkspacePanes(w, h)
+		panes := detailWorkspacePanes(w, h, tr(d.lang, "系统日志", "system log"), statusTitle)
 		body := paneContent(panes[0].bounds)
 		if !body.Empty() {
 			d.drawSystemPanel(screen, body.X-1, body.X+body.W, body.Y, body.Y+body.H, body.X+body.W, true)
@@ -130,7 +131,7 @@ func (d *dashboard) paint(screen tcell.Screen, now time.Time) []workspacePane {
 		put(screen, x, 0, topRight, bright, stats)
 	}
 	if h < 6 {
-		return []workspacePane{{bounds: widget.Rect{W: w, H: 1}}}
+		return []workspacePane{{bounds: widget.Rect{W: w, H: 1}, title: statusTitle}}
 	}
 
 	layout := dashboardWorkspace(w, h)
@@ -151,15 +152,21 @@ func (d *dashboard) paint(screen tcell.Screen, now time.Time) []workspacePane {
 	if !d.still && !users.Empty() {
 		d.drawLinks(screen, now, userRows, channelRows, more, users.X, layout.channels.X-1)
 	}
-	panes := []workspacePane{{bounds: layout.users, items: userItems}, {bounds: layout.channels, items: channelItems}}
+	panes := []workspacePane{
+		{bounds: layout.users, items: userItems, title: tr(d.lang, "用户面板", "users panel"), users: true},
+		{bounds: layout.channels, items: channelItems, title: tr(d.lang, "频道面板", "channels panel")},
+	}
+	categories := server.ActivityCategories()
 	for i, bounds := range layout.activity {
-		d.drawActivityPanel(screen, bounds, server.ActivityCategories()[i])
-		panes = append(panes, workspacePane{bounds: bounds})
+		category := categories[i]
+		d.drawActivityPanel(screen, bounds, category)
+		title := fmt.Sprintf(tr(d.lang, "%s日志", "%s log"), categoryName(d.lang, category))
+		panes = append(panes, workspacePane{bounds: bounds, title: title})
 	}
 	for _, pane := range panes {
 		drawWorkspaceFrame(screen, pane.bounds, workspaceBorder)
 	}
-	return append(panes, workspacePane{bounds: widget.Rect{W: w, H: 1}})
+	return append(panes, workspacePane{bounds: widget.Rect{W: w, H: 1}, title: statusTitle})
 }
 
 // The clock has a fixed place even when the status text needs to be clipped.

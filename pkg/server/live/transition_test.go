@@ -4,23 +4,33 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/uniseg"
 	visual "github.com/will-to-meaning/terminal_visuals"
 
 	"link-chat/pkg/i18n"
 	"link-chat/pkg/server"
 )
 
-type shutdownTestSource struct{ simulation bool }
+type shutdownTestSource struct {
+	simulation    bool
+	storageClosed atomic.Bool
+}
 
 func (*shutdownTestSource) SubscribeActivity(context.Context) <-chan server.Activity { return nil }
 func (*shutdownTestSource) LiveSnapshot() (server.LiveSnapshot, error) {
 	return server.LiveSnapshot{}, nil
 }
-func (*shutdownTestSource) ShutdownPhase() server.ShutdownPhase             { return server.ShutdownDraining }
+func (s *shutdownTestSource) ShutdownStatus() server.ShutdownStatus {
+	if s.storageClosed.Load() {
+		return server.ShutdownStatus{Phase: server.ShutdownStorageClosed}
+	}
+	return server.ShutdownStatus{Phase: server.ShutdownDraining}
+}
 func (*shutdownTestSource) DashboardConnections() []server.OnlineConn       { return nil }
 func (*shutdownTestSource) DashboardVIPExpiries() (map[string]int64, error) { return nil, nil }
 func (*shutdownTestSource) DashboardChannelCounts([]string) (map[string]server.LiveChannel, error) {
@@ -45,9 +55,10 @@ func TestQuitKeepsDashboardUntilServerFinishes(t *testing.T) {
 	defer cancel()
 	requested, finished, result := make(chan struct{}), make(chan error, 1), make(chan error, 1)
 	opened := make(chan string, 2)
+	source := &shutdownTestSource{}
 	defer close(finished)
 	go func() {
-		result <- Run(ctx, screen, &shutdownTestSource{}, logs, func(address string) error {
+		result <- Run(ctx, screen, source, logs, func(address string) error {
 			opened <- address
 			return nil
 		}, func() {
@@ -199,13 +210,14 @@ func TestQuitKeepsDashboardUntilServerFinishes(t *testing.T) {
 		t.Fatalf("dashboard returned before the server finished: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
+	source.storageClosed.Store(true)
 	finished <- nil
 	select {
 	case err := <-result:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(4 * time.Second):
+	case <-time.After(8 * time.Second):
 		t.Fatal("dashboard did not restore the terminal after shutdown")
 	}
 }
@@ -341,20 +353,27 @@ func TestShutdownWaitsForTeardownBeforeShowingCompletion(t *testing.T) {
 	transition := dashboardTransition{started: now.Add(-time.Minute), stopping: now}
 	d := dashboard{}
 
-	progressStart := now.Add(shutdownSweep)
-	transition.drawShutdown(screen, &d, progressStart, server.ShutdownDraining)
+	progressStart := now.Add(2 * time.Second)
 	waiting := progressStart.Add(10 * time.Second)
-	if end := transition.drawShutdown(screen, &d, waiting, server.ShutdownDraining); end ||
-		!strings.Contains(screenText(screen), "72%") || strings.Contains(screenText(screen), "100%") {
+	for frame := progressStart; frame.Before(waiting); frame = frame.Add(shutdownItemStep) {
+		transition.drawShutdown(screen, &d, frame, server.ShutdownStatus{Phase: server.ShutdownDraining})
+	}
+	if end := transition.drawShutdown(screen, &d, waiting, server.ShutdownStatus{Phase: server.ShutdownDraining}); end ||
+		!strings.Contains(screenText(screen), "97%") || !strings.Contains(screenText(screen), "等待现有连接") ||
+		strings.Contains(screenText(screen), "100%") {
 		t.Fatalf("progress should wait for connections: %s", screenText(screen))
 	}
 	transition.finished = waiting.Add(time.Second)
-	if end := transition.drawShutdown(screen, &d, transition.finished, server.ShutdownGraceExpired); end ||
-		!strings.Contains(screenText(screen), "100%") || !strings.Contains(screenText(screen), "连接等待超时") {
+	closed := server.ShutdownStatus{Phase: server.ShutdownStorageClosed, Forced: true}
+	frame := transition.finished
+	for deadline := frame.Add(5 * time.Second); transition.curtainAt.IsZero() && frame.Before(deadline); frame = frame.Add(shutdownItemStep) {
+		transition.drawShutdown(screen, &d, frame, closed)
+	}
+	if transition.curtainAt.IsZero() || !strings.Contains(screenText(screen), "100%") || !strings.Contains(screenText(screen), "连接等待超时") {
 		t.Fatalf("completion should describe the actual outcome: %s", screenText(screen))
 	}
-	closing := transition.finished.Add(completionPause)
-	if end := transition.drawShutdown(screen, &d, closing, server.ShutdownGraceExpired); end ||
+	closing := transition.curtainAt
+	if end := transition.drawShutdown(screen, &d, closing, server.ShutdownStatus{Phase: server.ShutdownStorageClosed, Forced: true}); end ||
 		strings.Contains(screenText(screen), "100%") {
 		t.Fatalf("the completion panel should be cleared after its hold: %s", screenText(screen))
 	}
@@ -364,7 +383,7 @@ func TestShutdownWaitsForTeardownBeforeShowingCompletion(t *testing.T) {
 	if top != '─' || bottom != '─' {
 		t.Fatalf("shutdown should start its last phase with two edge lines: %q, %q", top, bottom)
 	}
-	transition.drawShutdown(screen, &d, closing.Add(shutdownCRT/2), server.ShutdownGraceExpired)
+	transition.drawShutdown(screen, &d, closing.Add(shutdownCRT/2), server.ShutdownStatus{Phase: server.ShutdownStorageClosed, Forced: true})
 	var lines []int
 	for y := range h {
 		if r, _, _, _ := screen.GetContent(w/2, y); r == '─' {
@@ -374,7 +393,7 @@ func TestShutdownWaitsForTeardownBeforeShowingCompletion(t *testing.T) {
 	if len(lines) != 2 || lines[0] <= 0 || lines[0]+lines[1] != h-1 {
 		t.Fatalf("shutdown lines should converge symmetrically: %v", lines)
 	}
-	if end := transition.drawShutdown(screen, &d, closing.Add(shutdownCRT+blackPause), server.ShutdownGraceExpired); !end ||
+	if end := transition.drawShutdown(screen, &d, closing.Add(shutdownCRT+blackPause), server.ShutdownStatus{Phase: server.ShutdownStorageClosed, Forced: true}); !end ||
 		strings.TrimSpace(screenText(screen)) != "" {
 		t.Fatalf("terminal should end on a black frame: %s", screenText(screen))
 	}
@@ -389,14 +408,29 @@ func TestShutdownClosesWholeUnitsOnePaneAtATime(t *testing.T) {
 		d.users[name] = server.LiveUser{ActivityUser: server.ActivityUser{ID: name, Name: name}}
 	}
 	timeline := dashboardTransition{started: now.Add(-time.Minute), stopping: now, finished: now}
-	timeline.drawShutdown(screen, &d, now, server.ShutdownDrained)
-	if text := screenText(screen); !strings.Contains(text, "正在关停") || !strings.Contains(text, "user-aa") {
+	timeline.drawShutdown(screen, &d, now, server.ShutdownStatus{Phase: server.ShutdownStorageClosed})
+	if text := screenText(screen); !strings.Contains(text, "0%") || !strings.Contains(text, "正在移除用户 0/6") {
 		t.Fatalf("the dashboard and progress should share the initial frame: %s", screenText(screen))
+	}
+	w, h := screen.Size()
+	barY := (h-shutdownCardHeight)/2 + 1
+	if bar, _, _, _ := screen.GetContent(w/2, barY); bar != '─' {
+		t.Fatalf("progress bar should start in the center: %q", bar)
 	}
 	users, channels := timeline.background.panes[0], timeline.background.panes[1]
 	units := users.items
 	if len(units) != len(names) || len(channels.items) != 2 {
 		t.Fatalf("expected individual occupants: users=%d channels=%d", len(units), len(channels.items))
+	}
+	slot := channels.end - users.end
+	if users.end <= slot || users.end >= 3*slot {
+		t.Fatalf("six users should take between one and three slots: %v vs %v", users.end, slot)
+	}
+	for i, pane := range timeline.background.panes[2:] {
+		prior := timeline.background.panes[i+1].end
+		if pane.end-prior != slot {
+			t.Fatalf("panel %q takes %v; want %v", pane.title, pane.end-prior, slot)
+		}
 	}
 	var order []string
 	for _, unit := range units[:len(names)] {
@@ -409,7 +443,13 @@ func TestShutdownClosesWholeUnitsOnePaneAtATime(t *testing.T) {
 	if strings.Join(order, ",") == strings.Join(names, ",") {
 		t.Fatalf("users should be shuffled, got %v", order)
 	}
-	timeline.drawShutdown(screen, &d, now.Add(units[0].until), server.ShutdownDrained)
+	timeline.drawShutdown(screen, &d, now.Add(units[0].until), server.ShutdownStatus{Phase: server.ShutdownStorageClosed})
+	if text := screenText(screen); !strings.Contains(text, "正在移除用户 1/6") {
+		t.Fatalf("the user disappearance and progress caption disagree: %s", text)
+	}
+	// Inspect the underlying animation for usernames behind the central card.
+	screen.Clear()
+	timeline.background.draw(screen, units[0].until)
 	for _, cell := range units[0].cells {
 		if got, _, _ := screen.Get(cell.x, cell.y); got != " " {
 			t.Fatalf("first username should disappear as a whole, cell %q remains", got)
@@ -420,19 +460,23 @@ func TestShutdownClosesWholeUnitsOnePaneAtATime(t *testing.T) {
 			t.Fatalf("surviving username changed: got %q instead of %q", got, cell.glyph)
 		}
 	}
-	timeline.drawShutdown(screen, &d, now.Add(users.end), server.ShutdownDrained)
-	if text := screenText(screen); strings.Contains(text, "user-") || !strings.Contains(text, "#alpha") {
+	timeline.drawShutdown(screen, &d, now.Add(users.end), server.ShutdownStatus{Phase: server.ShutdownStorageClosed})
+	if want := int(shutdownPanelsPercent * fraction(users.end, timeline.background.duration)); timeline.progress != want {
+		t.Fatalf("progress at the end of the users panel is %d%%; want %d%%", timeline.progress, want)
+	}
+	if text := screenText(screen); strings.Contains(text, "user-") || !strings.Contains(text, "#alpha") ||
+		!strings.Contains(text, "正在移除频道 0/2") {
 		t.Fatalf("the user pane should close before the channel pane: %s", text)
 	}
 	corner, _, _, _ := screen.GetContent(channels.bounds.X, channels.bounds.Y)
 	if corner != '╭' {
 		t.Fatal("the channel pane should keep its frame while the channels disappear")
 	}
-	timeline.drawShutdown(screen, &d, now.Add(channels.items[0].until), server.ShutdownDrained)
+	timeline.drawShutdown(screen, &d, now.Add(channels.items[0].until), server.ShutdownStatus{Phase: server.ShutdownStorageClosed})
 	if text := screenText(screen); strings.Contains(text, "#alpha") || !strings.Contains(text, "#beta") {
 		t.Fatalf("the first channel should disappear on its own: %s", text)
 	}
-	timeline.drawShutdown(screen, &d, now.Add(channels.closeAt+(channels.end-channels.closeAt)/2), server.ShutdownDrained)
+	timeline.drawShutdown(screen, &d, now.Add(channels.closeAt+(channels.end-channels.closeAt)/2), server.ShutdownStatus{Phase: server.ShutdownStorageClosed})
 	x := channels.bounds.X + channels.bounds.W/2
 	lineCount := 0
 	for y := channels.bounds.Y; y < channels.bounds.Y+channels.bounds.H; y++ {
@@ -443,17 +487,132 @@ func TestShutdownClosesWholeUnitsOnePaneAtATime(t *testing.T) {
 	if lineCount != 2 {
 		t.Fatalf("channel pane CRT should have two lines, got %d", lineCount)
 	}
-	for _, small := range timeline.background.panes[2:] {
+	for i, small := range timeline.background.panes[2:] {
 		if len(small.items) != 0 {
 			t.Fatal("small panes close without item-by-item removal")
 		}
+		timeline.drawShutdown(screen, &d, now.Add(timeline.background.panes[i+1].end), server.ShutdownStatus{Phase: server.ShutdownStorageClosed})
+		if text := screenText(screen); !strings.Contains(text, small.title) || strings.Contains(text, "100%") {
+			t.Fatalf("wrong progress caption for %s: %s", small.title, text)
+		}
 	}
-	timeline.drawShutdown(screen, &d, now.Add(shutdownSweep), server.ShutdownDrained)
-	if text := screenText(screen); strings.Contains(text, "实况") || !strings.Contains(text, "关停完成  100%") {
-		t.Fatalf("only completed progress should remain: %s", text)
+	timeline.drawShutdown(screen, &d, now.Add(timeline.background.duration), server.ShutdownStatus{Phase: server.ShutdownStorageClosed})
+	if text := screenText(screen); strings.Contains(text, "实况") || strings.Contains(text, "100%") ||
+		!strings.Contains(text, "准备关停...") || strings.Contains(text, "关闭数据库") {
+		t.Fatalf("the first service step should appear alone: %s", text)
 	}
-	if !timeline.drawShutdown(screen, &d, now.Add(2*time.Second), server.ShutdownDrained) {
-		t.Fatal("fast shutdown animation should finish within two seconds")
+	frame := now.Add(timeline.background.duration)
+	for deadline := frame.Add(5 * time.Second); timeline.curtainAt.IsZero() && frame.Before(deadline); frame = frame.Add(shutdownItemStep) {
+		timeline.drawShutdown(screen, &d, frame, server.ShutdownStatus{Phase: server.ShutdownStorageClosed})
+	}
+	if text := screenText(screen); timeline.curtainAt.IsZero() ||
+		!strings.Contains(text, "100%") || !strings.Contains(text, "关闭数据库 完成") {
+		t.Fatalf("the last operation should finish before the final screen closes: %s", text)
+	}
+	if bar, _, _, _ := screen.GetContent(w/2, barY); bar != '─' {
+		t.Fatalf("completion bar moved off its original row: %q", bar)
+	}
+	blackFrame := timeline.curtainAt.Add(shutdownCRT + blackPause)
+	if !timeline.drawShutdown(screen, &d, blackFrame, server.ShutdownStatus{Phase: server.ShutdownStorageClosed}) {
+		t.Fatal("fast shutdown should end on the final black frame")
+	}
+}
+
+func TestShutdownRevealsServiceResultsOneAtATime(t *testing.T) {
+	var transition dashboardTransition
+	now := time.Unix(1700000042, 0)
+	show := func(at time.Time, phase server.ShutdownPhase) ([]shutdownStep, bool) {
+		_, steps := shutdownServiceSteps(server.ShutdownStatus{Phase: phase}, i18n.ZH)
+		return transition.showServiceSteps(at, steps, phase == server.ShutdownStorageClosed)
+	}
+	closing, done := show(now, server.ShutdownRunning)
+	if done || len(closing) != 1 || closing[0].state != shutdownStepActive {
+		t.Fatalf("unexpected initial step: %+v", closing)
+	}
+	closing, _ = show(now.Add(time.Second), server.ShutdownRunning)
+	if closing[0].state != shutdownStepActive {
+		t.Fatal("presentation marked an operation done before its real result")
+	}
+	resultAt := now.Add(2 * time.Second)
+	closing, done = show(resultAt, server.ShutdownStorageClosed)
+	if done || len(closing) != 1 || closing[0].state != shutdownStepDone {
+		t.Fatalf("the completed result should stay on its original row: %+v", closing)
+	}
+	closing, done = show(resultAt.Add(shutdownStepDonePause), server.ShutdownStorageClosed)
+	if done || len(closing) != 2 || closing[0].state != shutdownStepDone || closing[1].state != shutdownStepActive {
+		t.Fatalf("a fast teardown jumped past the next step: %+v", closing)
+	}
+}
+
+func TestShutdownUserCountScalesWithinOneAndThreeSlots(t *testing.T) {
+	screen := simulationScreen(t, 120, 32)
+	now := time.Unix(1700000042, 0)
+	for _, tc := range []struct {
+		count int
+		want  time.Duration
+	}{{0, shutdownPaneTime}, {6, shutdownPaneFold + 7*shutdownItemStep}, {200, 3 * shutdownPaneTime}} {
+		d := dashboard{users: make(map[string]server.LiveUser)}
+		for i := range tc.count {
+			id := fmt.Sprintf("user-%03d", i)
+			d.users[id] = server.LiveUser{ActivityUser: server.ActivityUser{ID: id, Name: id}}
+		}
+		var frame shutdownFrame
+		frame.capture(screen, &d, now)
+		users := frame.panes[0]
+		if users.end != tc.want {
+			t.Errorf("%d users: pane duration = %v; want %v", tc.count, users.end, tc.want)
+		}
+		if tc.count == 200 && len(users.items) <= int(users.closeAt/shutdownItemStep) {
+			t.Fatal("test requires enough visible users to share a frame")
+		}
+	}
+}
+
+func TestShutdownStepMarksOriginalLineDoneBeforeShowingNext(t *testing.T) {
+	screen := simulationScreen(t, 80, 24)
+	const firstRow = (24-shutdownCardHeight)/2 + 3
+	for _, tc := range []struct {
+		lang                i18n.Lang
+		first, second, done string
+	}{
+		{i18n.ZH, "正在保存用户数据", "关闭 HTTP 监听", "完成"},
+		{i18n.EN, "Saving user data", "Close HTTP listener", "DONE"},
+	} {
+		active := []shutdownStep{{label: tc.first}}
+		drawShutdownProgress(screen, 20, active, 0, false, tc.lang)
+		screen.Show()
+		rows := strings.Split(strings.TrimPrefix(screenText(screen), "\n"), "\n")
+		if line := rows[firstRow]; strings.TrimSpace(line) != tc.first+"..." {
+			t.Fatalf("active step: %q", line)
+		}
+		active[0].state = shutdownStepDone
+		active = append(active, shutdownStep{label: tc.second})
+		drawShutdownProgress(screen, 30, active, 0, false, tc.lang)
+		screen.Show()
+		rows = strings.Split(strings.TrimPrefix(screenText(screen), "\n"), "\n")
+		if line := rows[firstRow]; strings.TrimSpace(line) != tc.first+" "+tc.done {
+			t.Fatalf("completed step did not change in place: %q", line)
+		}
+		if line := rows[firstRow+1]; strings.TrimSpace(line) != tc.second+"..." {
+			t.Fatalf("next step did not advance to a new row: %q", line)
+		}
+		_, style, _ := screen.Get((80-58)/2+2+uniseg.StringWidth(tc.first)+1, firstRow)
+		if fg, _, _ := style.Decompose(); fg != tcell.ColorLightGreen {
+			t.Fatalf("completed status should be green, got %v", fg)
+		}
+	}
+}
+
+func TestShutdownProgressShowsMoreRecentSteps(t *testing.T) {
+	screen := simulationScreen(t, 80, 24)
+	var steps []shutdownStep
+	for i := range 9 {
+		steps = append(steps, shutdownStep{label: fmt.Sprintf("step %d", i), state: shutdownStepDone})
+	}
+	drawShutdownProgress(screen, 100, steps, 0, false, i18n.EN)
+	screen.Show()
+	if text := screenText(screen); !strings.Contains(text, "step 0 DONE") || !strings.Contains(text, "step 8 DONE") {
+		t.Fatalf("expected nine visible steps: %s", text)
 	}
 }
 
