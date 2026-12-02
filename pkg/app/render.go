@@ -304,6 +304,7 @@ func (a *App) renderPage(main widget.Rect, nameInFlight bool) {
 	case client.PageNewChannel, client.PageEditChannel:
 		m := a.ui.NewPage
 		m.Channel = true
+		m.ShowLifetime = a.showChannelLifetime()
 		m.Focused, m.NameInFlight = focused, nameInFlight
 		views.NewPage{T: a.tokens}.Render(a.scr, main, m, a.lang)
 	case client.PageFriends:

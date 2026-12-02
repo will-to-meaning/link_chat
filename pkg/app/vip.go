@@ -24,6 +24,7 @@ func (a *App) vipCenterModel(focused, nameInFlight bool) views.VIPCenterModel {
 		Scroll: a.ui.VIPCenter.Scroll, AttachmentVIPLimits: a.attachmentVIPLimits()}
 	if tr := a.tr.Load(); tr != nil {
 		m.AttachmentDailyQuota = tr.SupportsAttachmentDailyQuota()
+		m.ChannelLifetimes = tr.SupportsChannelLifetimes()
 	}
 	if form := a.ui.VIPCenter.Redeem; form != nil {
 		m.Redeem = &views.VIPRedeemModel{Code: form.code, Message: form.message, Busy: form.busy, Failed: form.failed}

@@ -76,6 +76,9 @@ func (v Transcript) Render(s tcell.Screen, r widget.Rect, m TranscriptModel, lan
 		if creatorID != "" && creatorID == m.UserID && cv.Joined {
 			headHeight++
 		}
+		if cv.ExpiresAt > 0 {
+			headHeight++
+		}
 	}
 	head, body := r.Take(headHeight)
 	v.renderHeader(s, head, cv, m, lang)
@@ -235,9 +238,15 @@ func (v Transcript) renderHeader(s tcell.Screen, r widget.Rect, cv *client.Conve
 		topic := layout.Truncate(cv.Topic, r.W)
 		c.Text((r.W-layout.StringWidth(topic))/2, 1, topic, v.T.Muted())
 	}
-	if r.H > 2 {
+	y := 2
+	if cv.ExpiresAt > 0 {
+		line := layout.Truncate(channelExpiryText(cv.ExpiresAt, lang), r.W)
+		c.Text((r.W-layout.StringWidth(line))/2, y, line, v.T.Muted())
+		y++
+	}
+	if r.H > y {
 		hint := layout.Truncate(i18n.EditChannelHint.Get(lang), r.W)
-		c.Text((r.W-layout.StringWidth(hint))/2, 2, hint, v.T.Muted())
+		c.Text((r.W-layout.StringWidth(hint))/2, y, hint, v.T.Muted())
 	}
 }
 

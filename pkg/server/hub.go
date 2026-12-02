@@ -191,6 +191,15 @@ func (h *Hub) unsubscribe(c *Conn, conversationID string) {
 	})
 }
 
+func (h *Hub) removeConversation(id string) {
+	h.do(func(s *hubState) {
+		for c := range s.subs[id] {
+			delete(s.subsByConn[c], id)
+		}
+		delete(s.subs, id)
+	})
+}
+
 // broadcast sends one frame to every connection subscribed to a conversation.
 //
 // The hub snapshots the subscriber set and delivers outside its own turn: a slow

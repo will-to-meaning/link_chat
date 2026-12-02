@@ -244,12 +244,12 @@ func (s *sqlStore) ListTokensForUser(userID string) ([]Token, error) {
 
 // ---------- conversations ----------
 
-const convCols = `id, kind, name, topic, visibility, created_by, created_at, member_ids`
+const convCols = `id, kind, name, topic, visibility, created_by, created_at, member_ids, temporary_since, expires_at`
 
 func scanConversation(r rowScanner) (Conversation, error) {
 	var c Conversation
 	var members string
-	if err := r.Scan(&c.ID, &c.Kind, &c.Name, &c.Topic, &c.Visibility, &c.CreatedBy, &c.CreatedAt, &members); err != nil {
+	if err := r.Scan(&c.ID, &c.Kind, &c.Name, &c.Topic, &c.Visibility, &c.CreatedBy, &c.CreatedAt, &members, &c.TemporarySince, &c.ExpiresAt); err != nil {
 		return Conversation{}, mapErr(err)
 	}
 	c.MemberIDs = decodeList(members)
@@ -259,24 +259,26 @@ func scanConversation(r rowScanner) (Conversation, error) {
 func insertConversation(e interface {
 	Exec(string, ...any) (sql.Result, error)
 }, c Conversation) error {
-	_, err := e.Exec(`INSERT INTO conversations (id, kind, name, name_key, topic, visibility, created_by, created_at, member_ids)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.Kind, c.Name, nameKey(c.Name), c.Topic, c.Visibility, c.CreatedBy, c.CreatedAt, encodeList(c.MemberIDs))
+	_, err := e.Exec(`INSERT INTO conversations (id, kind, name, name_key, topic, visibility, created_by, created_at, member_ids, temporary_since, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.Kind, c.Name, nameKey(c.Name), c.Topic, c.Visibility, c.CreatedBy, c.CreatedAt, encodeList(c.MemberIDs), c.TemporarySince, c.ExpiresAt)
 	return mapErr(err)
 }
 
 func (s *sqlStore) CreateConversation(c Conversation) error {
-	return s.withTx(func(tx *sql.Tx) error {
-		if err := insertConversation(tx, c); err != nil {
-			return err
-		}
-		if c.Kind != "channel" || c.CreatedBy == "" {
-			return nil
-		}
-		_, err := tx.Exec(`INSERT INTO members (conversation_id, user_id, joined_at) VALUES (?, ?, ?)`,
-			c.ID, c.CreatedBy, c.CreatedAt)
+	return s.withTx(func(tx *sql.Tx) error { return createConversation(tx, c) })
+}
+
+func createConversation(tx *sql.Tx, c Conversation) error {
+	if err := insertConversation(tx, c); err != nil {
 		return err
-	})
+	}
+	if c.Kind != "channel" || c.CreatedBy == "" {
+		return nil
+	}
+	_, err := tx.Exec(`INSERT INTO members (conversation_id, user_id, joined_at) VALUES (?, ?, ?)`,
+		c.ID, c.CreatedBy, c.CreatedAt)
+	return err
 }
 
 func (s *sqlStore) UpdateChannel(id, name, topic, visibility string) error {
@@ -293,11 +295,12 @@ func (s *sqlStore) UpdateChannel(id, name, topic, visibility string) error {
 }
 
 func (s *sqlStore) ConversationByID(id string) (Conversation, error) {
-	return scanConversation(s.db.QueryRow(`SELECT `+convCols+` FROM conversations WHERE id = ?`, id))
+	return scanConversation(s.db.QueryRow(`SELECT `+convCols+` FROM conversations WHERE id = ? AND (expires_at = 0 OR expires_at > ?)`, id, Now()))
 }
 
 func (s *sqlStore) ChannelByNameKey(key string) (Conversation, error) {
-	return scanConversation(s.db.QueryRow(`SELECT `+convCols+` FROM conversations WHERE kind = 'channel' AND name_key = ?`, nameKey(key)))
+	return scanConversation(s.db.QueryRow(`SELECT `+convCols+` FROM conversations WHERE kind = 'channel' AND name_key = ?
+		AND (expires_at = 0 OR expires_at > ?)`, nameKey(key), Now()))
 }
 
 func (s *sqlStore) ListConversations() ([]Conversation, error) {
@@ -381,6 +384,7 @@ func (s *sqlStore) ConversationCatalog(userID string) ([]ConversationSummary, er
 			       me.user_id IS NOT NULL AS channel_member
 			FROM conversations c
 			LEFT JOIN members me ON me.conversation_id = c.id AND me.user_id = ?1
+			WHERE c.expires_at = 0 OR c.expires_at > ?2
 		), visible AS (
 			SELECT c.*, c.kind = 'dm' OR c.channel_member AS joined
 			FROM catalog c WHERE
@@ -392,7 +396,7 @@ func (s *sqlStore) ConversationCatalog(userID string) ([]ConversationSummary, er
 			CASE WHEN c.kind = 'dm' THEN (
 				SELECT u.username FROM json_each(c.dm_members) peer JOIN users u ON u.id = peer.value
 				WHERE peer.value <> ?1 AND u.username <> '' ORDER BY peer.key LIMIT 1
-			) END, c.name), c.topic, c.visibility, c.created_by, c.created_at, c.member_ids, c.joined,
+			) END, c.name), c.topic, c.visibility, c.created_by, c.created_at, c.member_ids, c.temporary_since, c.expires_at, c.joined,
 			CASE WHEN c.kind = 'dm' THEN json_array_length(c.dm_members)
 			     ELSE (SELECT count(*) FROM members WHERE conversation_id = c.id) END,
 			COALESCE(m.created_at, 0),
@@ -403,7 +407,7 @@ func (s *sqlStore) ConversationCatalog(userID string) ([]ConversationSummary, er
 				ELSE '' END
 		FROM visible c LEFT JOIN messages m ON m.pk = (
 			SELECT pk FROM messages WHERE conversation_id = c.id ORDER BY seq DESC LIMIT 1
-		) ORDER BY c.id`, userID)
+		) ORDER BY c.id`, userID, Now())
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -414,7 +418,7 @@ func (s *sqlStore) ConversationCatalog(userID string) ([]ConversationSummary, er
 		conv := &row.Conversation
 		var members string
 		if err := rows.Scan(&conv.ID, &conv.Kind, &conv.Name, &conv.Topic, &conv.Visibility,
-			&conv.CreatedBy, &conv.CreatedAt, &members, &row.Joined, &row.MemberCount,
+			&conv.CreatedBy, &conv.CreatedAt, &members, &conv.TemporarySince, &conv.ExpiresAt, &row.Joined, &row.MemberCount,
 			&row.LastMessageAt, &row.LastMessage); err != nil {
 			return nil, mapErr(err)
 		}
@@ -557,7 +561,8 @@ func collectMembers(rows *sql.Rows, err error) ([]Member, error) {
 
 func (s *sqlStore) JoinedChannelIDs(userID string) ([]string, error) {
 	return collectStringColumn(s.db.Query(`SELECT m.conversation_id FROM members m
-		JOIN conversations c ON c.id = m.conversation_id WHERE m.user_id = ? AND c.kind = 'channel'`, userID))
+		JOIN conversations c ON c.id = m.conversation_id WHERE m.user_id = ? AND c.kind = 'channel'
+		AND (c.expires_at = 0 OR c.expires_at > ?)`, userID, Now()))
 }
 
 func (s *sqlStore) ConversationPeers(userID string) ([]string, error) {

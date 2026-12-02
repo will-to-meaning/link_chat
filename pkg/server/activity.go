@@ -326,6 +326,9 @@ func activitySummary(a Activity) string {
 	case "channel.left":
 		return name + " 退出了 " + channel
 	case "channel.deleted":
+		if a.Actor.ID == "" && name == "系统" {
+			return channel + " 已到期并删除"
+		}
 		return name + " 删除了 " + channel
 	case "sanction.ban":
 		return name + " 封禁了 " + peer

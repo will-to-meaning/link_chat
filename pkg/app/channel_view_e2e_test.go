@@ -82,7 +82,7 @@ func TestChannelViewFollowsClientPage(t *testing.T) {
 	var first string
 	for _, name := range []string{"alpha", "beta"} {
 		a.mu.Lock()
-		a.ui.NewPage = views.NewPageModel{Value: name}
+		a.ui.NewPage = views.NewPageModel{Value: name, LifetimeDays: 1}
 		a.mu.Unlock()
 		a.submitPrompt(ctx, true)
 		var activeID string

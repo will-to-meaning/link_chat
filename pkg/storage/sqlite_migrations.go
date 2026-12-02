@@ -16,6 +16,7 @@ var sqliteMigrations = []func(*sql.Tx) error{
 	addCaretTrials,
 	addMessageAttachments,
 	addAttachmentRetention,
+	addChannelLifetimes,
 }
 
 func addAttachmentRetention(tx *sql.Tx) error {

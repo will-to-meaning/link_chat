@@ -201,7 +201,9 @@ type Conversation struct {
 	CreatedAt  int64  `json:"created_at"`
 	// MemberIDs is only meaningful for direct messages, where membership is
 	// fixed at creation. Channels track members in their own collection.
-	MemberIDs []string `json:"member_ids,omitempty"`
+	MemberIDs      []string `json:"member_ids,omitempty"`
+	TemporarySince int64    `json:"temporary_since,omitempty"`
+	ExpiresAt      int64    `json:"expires_at,omitempty"`
 }
 
 // ConversationSummary is the catalog row visible to one account.
@@ -317,6 +319,9 @@ type Storage interface {
 	// CreateConversation adds a channel and its creator membership atomically.
 	CreateConversation(c Conversation) error
 	UpdateChannel(id, name, topic, visibility string) error
+	CreateChannel(c Conversation, days int) (Conversation, error)
+	EditChannel(c Conversation, days *int) (Conversation, error)
+	ReconcileChannelLifetimes() (changed, expired []Conversation, err error)
 	ConversationByID(id string) (Conversation, error)
 	ChannelByNameKey(key string) (Conversation, error)
 	ListConversations() ([]Conversation, error)

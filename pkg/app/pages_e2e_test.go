@@ -103,9 +103,17 @@ func TestCreatingAndDiscoveringChannelsEndToEnd(t *testing.T) {
 			alice.handleKey(ctx, specialKey(tcell.KeyLeft))
 		}
 		alice.handleKey(ctx, specialKey(tcell.KeyEnter))
+		if alice.ui.NewPage.Busy || alice.ui.NewPage.Field != views.ChannelLifetimeField {
+			alice.mu.Unlock()
+			t.Fatal("confirming visibility should focus the lifetime selector")
+		}
+		if private {
+			alice.handleKey(ctx, specialKey(tcell.KeyRight))
+		}
+		alice.handleKey(ctx, specialKey(tcell.KeyEnter))
 		if alice.ui.NewPage.Busy || alice.ui.NewPage.Field != views.ChannelConfirmField {
 			alice.mu.Unlock()
-			t.Fatal("confirming visibility should focus Create without creating the channel")
+			t.Fatal("confirming lifetime should focus Create without creating the channel")
 		}
 		alice.handleKey(ctx, specialKey(tcell.KeyEnter))
 		alice.mu.Unlock()
@@ -116,6 +124,9 @@ func TestCreatingAndDiscoveringChannelsEndToEnd(t *testing.T) {
 			cv := alice.st.Active()
 			if cv == nil || cv.Name != name || cv.Topic != topic || (cv.Visibility == protocol.ChannelPrivate) != private {
 				return false
+			}
+			if private && cv.ExpiresAt-cv.TemporarySince != (24*time.Hour).Milliseconds() {
+				t.Fatalf("expected a one-day channel, got %+v", cv.Conversation)
 			}
 			id = cv.ID
 			return true
@@ -237,7 +248,7 @@ func TestBrowsingTheListAgainstARealServer(t *testing.T) {
 	registerAndWait(t, a, ctx, "alice")
 	for _, name := range []string{"alpha", "beta"} {
 		a.mu.Lock()
-		a.ui.NewPage = views.NewPageModel{Value: name}
+		a.ui.NewPage = views.NewPageModel{Value: name, LifetimeDays: 1}
 		a.mu.Unlock()
 		a.submitPrompt(ctx, true)
 		n := name

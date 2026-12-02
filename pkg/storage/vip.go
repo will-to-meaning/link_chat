@@ -166,6 +166,11 @@ func changeVIP(tx *sql.Tx, userID, source, sourceID string, seconds int64, revok
 		return grant, err
 	}
 	grant = VIPGrant{Before: status.ExpiresAt, Seconds: seconds}
+	if status.ExpiresAt > 0 && (revoke || !status.Active) {
+		if err := downgradeChannels(tx, userID, now); err != nil {
+			return grant, err
+		}
+	}
 	if !revoke {
 		base := max(now, status.ExpiresAt)
 		if seconds <= 0 || seconds > (math.MaxInt64-base)/1000 {

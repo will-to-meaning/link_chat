@@ -52,6 +52,7 @@ type HelloPayload struct {
 	Client               string `json:"client,omitempty"`
 	Server               string `json:"server,omitempty"`
 	ChannelUpdate        bool   `json:"channel_update,omitempty"`
+	ChannelLifetimes     bool   `json:"channel_lifetimes,omitempty"`
 	VIPMembership        bool   `json:"vip_membership,omitempty"`
 	CaretEffects         bool   `json:"caret_effects,omitempty"`
 	SendEffects          bool   `json:"send_effects,omitempty"`

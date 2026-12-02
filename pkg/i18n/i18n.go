@@ -470,6 +470,14 @@ func ErrText(code, serverMessage string) T {
 		return T{"用户名只能用字母、数字和 _ - .", "use only letters, digits, _ - ."}
 	case "invalid_channel_name":
 		return T{"频道名只能用字母、数字和 _ - .", "use only letters, digits, _ - ."}
+	case "channel_permanent_quota":
+		return ChannelPermanentQuotaText
+	case "channel_daily_quota":
+		return ChannelDailyQuotaText
+	case "channel_lifetime":
+		return ChannelLifetimeErrorText
+	case "vip_required":
+		return VIPRequired
 	case "channel_exists":
 		return T{"频道已存在", "that channel exists"}
 	case "channel_not_found":

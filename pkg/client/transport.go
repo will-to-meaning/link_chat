@@ -82,6 +82,7 @@ type Transport struct {
 	viewedChannel        string
 	viewChanged          chan struct{}
 	channelUpdate        bool
+	channelLifetimes     bool
 	vipMembership        bool
 	caretEffects         bool
 	sendEffects          bool
@@ -117,6 +118,12 @@ func (t *Transport) SupportsChannelUpdate() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.channelUpdate
+}
+
+func (t *Transport) SupportsChannelLifetimes() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.channelLifetimes
 }
 
 func (t *Transport) SupportsVIP() bool {
@@ -360,6 +367,7 @@ func (t *Transport) handshake(ctx context.Context, ws *websocket.Conn) error {
 	}
 	t.mu.Lock()
 	t.channelUpdate = hp.ChannelUpdate
+	t.channelLifetimes = hp.ChannelLifetimes
 	t.vipMembership = hp.VIPMembership
 	t.caretEffects = hp.CaretEffects
 	t.sendEffects = hp.SendEffects

@@ -19,6 +19,7 @@ type VIPCenterModel struct {
 	Focused, NameInFlight bool
 	AttachmentVIPLimits   bool
 	AttachmentDailyQuota  bool
+	ChannelLifetimes      bool
 	Scroll                int
 	Redeem                *VIPRedeemModel
 }
@@ -57,7 +58,11 @@ func vipCenterLines(r widget.Rect, lang i18n.Lang, m VIPCenterModel) []vipCenter
 	}
 	section(i18n.VIPCurrentPerks, perks...)
 	lines = append(lines, vipCenterLine{})
-	section(i18n.VIPPlannedChannels, i18n.VIPChannelStandard, i18n.VIPChannelMember,
+	channelTitle := i18n.VIPPlannedChannels
+	if m.ChannelLifetimes {
+		channelTitle = i18n.VIPChannelPerks
+	}
+	section(channelTitle, i18n.VIPChannelStandard, i18n.VIPChannelMember,
 		i18n.VIPChannelTemporary, i18n.VIPChannelDowngrade, i18n.VIPChannelRestore)
 	return lines
 }

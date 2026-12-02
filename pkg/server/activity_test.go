@@ -254,7 +254,7 @@ func TestLiveChannelFocusAndRelationships(t *testing.T) {
 	makeFriends(alice, bob, "alice", "bob")
 	var alpha, beta protocol.Conversation
 	alice.callOK(protocol.OpChannelCreate, protocol.ChannelCreateReq{Name: "alpha"}, &alpha)
-	alice.callOK(protocol.OpChannelCreate, protocol.ChannelCreateReq{Name: "beta"}, &beta)
+	alice.callOK(protocol.OpChannelCreate, protocol.ChannelCreateReq{Name: "beta", TemporaryDays: 1}, &beta)
 	bob.callOK(protocol.OpChannelJoin, protocol.ConversationRef{ConversationID: alpha.ID}, nil)
 	allowed, limited := root.openEvents(), stats.openEvents()
 

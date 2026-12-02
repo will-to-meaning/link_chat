@@ -63,7 +63,7 @@ type Server struct {
 	liveConns map[*Conn]struct{}
 	// Channel mutations share ordering so join authorization and discovery
 	// events agree with visibility and membership changes.
-	channelMu     sync.Mutex
+	channelMu     sync.RWMutex
 	accountWrites sync.RWMutex
 	adminStartup  *adminStartup
 	simulation    simulationState
@@ -142,7 +142,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) ListenAndServe(ctx context.Context) error {
 	expirations, stopExpirations := context.WithCancel(ctx)
 	var expirationJobs sync.WaitGroup
-	expirationJobs.Add(2)
+	expirationJobs.Add(3)
 	go func() {
 		defer expirationJobs.Done()
 		s.watchSanctionExpirations(expirations)
@@ -150,6 +150,10 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	go func() {
 		defer expirationJobs.Done()
 		s.watchAttachmentExpirations(expirations)
+	}()
+	go func() {
+		defer expirationJobs.Done()
+		s.watchChannelLifetimes(expirations)
 	}()
 	stopJobs := func() {
 		stopExpirations()
@@ -614,6 +618,7 @@ func (s *Server) handleHello(ctx context.Context, c *Conn, f protocol.Frame) {
 		Version:              protocol.Version,
 		Server:               version.ClientTag("link-chat"),
 		ChannelUpdate:        true,
+		ChannelLifetimes:     true,
 		VIPMembership:        true,
 		CaretEffects:         true,
 		SendEffects:          true,

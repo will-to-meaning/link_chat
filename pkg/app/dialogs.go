@@ -437,6 +437,11 @@ func (a *App) openChannelEditor() {
 	cv := a.st.Active()
 	a.ui.NewPage = views.NewPageModel{
 		EditingID: cv.ID, Value: cv.Name, Topic: cv.Topic, Private: cv.Visibility == protocol.ChannelPrivate,
+		ExpiresAt: cv.ExpiresAt,
+	}
+	if cv.ExpiresAt > 0 {
+		a.ui.NewPage.LifetimeDays = int((cv.ExpiresAt - cv.TemporarySince) / int64(24*time.Hour/time.Millisecond))
+		a.ui.NewPage.OriginalLifetimeDays = a.ui.NewPage.LifetimeDays
 	}
 	a.ui.Page = client.PageEditChannel
 	a.moveFocus(client.FocusInput)
@@ -464,6 +469,12 @@ func (a *App) handleNewPageKey(ctx context.Context, ev *tcell.EventKey) {
 	if m.Busy {
 		return
 	}
+	next := func(step views.NewChannelField) {
+		m.Field = (m.Field + views.ChannelFieldCount + step) % views.ChannelFieldCount
+		if m.Field == views.ChannelLifetimeField && !a.showChannelLifetime() {
+			m.Field = (m.Field + views.ChannelFieldCount + step) % views.ChannelFieldCount
+		}
+	}
 	var value *string
 	switch m.Field {
 	case views.ChannelNameField:
@@ -486,13 +497,25 @@ func (a *App) handleNewPageKey(ctx context.Context, ev *tcell.EventKey) {
 		case views.ChannelCancelField:
 			a.cancelChannelForm()
 		default:
-			m.Field++
+			next(1)
 		}
 		return
 	case tcell.KeyLeft, tcell.KeyRight:
 		switch m.Field {
 		case views.ChannelVisibilityField:
 			m.Private = ev.Key() == tcell.KeyLeft
+			a.setInlineNotice(&m.Err, "")
+		case views.ChannelLifetimeField:
+			days := m.LifetimeDays + 1
+			if ev.Key() == tcell.KeyLeft {
+				days = m.LifetimeDays - 1
+			}
+			days = (days + protocol.ChannelMaxTemporaryDays + 1) % (protocol.ChannelMaxTemporaryDays + 1)
+			if days == 0 && m.EditingID != "" && !a.vipActive() {
+				a.setInlineNotice(&m.Err, i18n.VIPRequired.Get(a.lang))
+				return
+			}
+			m.LifetimeDays = days
 			a.setInlineNotice(&m.Err, "")
 		case views.ChannelConfirmField, views.ChannelCancelField:
 			m.Field = views.ChannelConfirmField
@@ -502,10 +525,10 @@ func (a *App) handleNewPageKey(ctx context.Context, ev *tcell.EventKey) {
 		}
 		return
 	case tcell.KeyTab, tcell.KeyDown:
-		m.Field = (m.Field + 1) % views.ChannelFieldCount
+		next(1)
 		return
 	case tcell.KeyBacktab, tcell.KeyUp:
-		m.Field = (m.Field + views.ChannelFieldCount - 1) % views.ChannelFieldCount
+		next(-1)
 		return
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
 		if value != nil && *value != "" {
@@ -525,6 +548,11 @@ func (a *App) handleNewPageKey(ctx context.Context, ev *tcell.EventKey) {
 			a.setInlineNotice(&m.Err, "")
 		}
 	}
+}
+
+func (a *App) showChannelLifetime() bool {
+	tr := a.tr.Load()
+	return tr != nil && tr.SupportsChannelLifetimes() && (a.ui.NewPage.EditingID == "" || a.ui.NewPage.ExpiresAt > 0)
 }
 
 func (a *App) submitPrompt(ctx context.Context, isChannel bool) {
@@ -563,7 +591,15 @@ func (a *App) submitPrompt(ctx context.Context, isChannel bool) {
 		body = req
 		if editingID != "" {
 			op = protocol.OpChannelUpdate
-			body = protocol.ChannelUpdateReq{ConversationID: editingID, ChannelCreateReq: req}
+			update := protocol.ChannelUpdateReq{ConversationID: editingID, ChannelCreateReq: req}
+			if a.showChannelLifetime() && m.LifetimeDays != m.OriginalLifetimeDays {
+				days := m.LifetimeDays
+				update.LifetimeDays = &days
+			}
+			body = update
+		} else if a.showChannelLifetime() {
+			req.TemporaryDays = m.LifetimeDays
+			body = req
 		}
 	}
 	m.Busy = true

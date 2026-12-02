@@ -1410,6 +1410,10 @@ func (a *App) onTransportEvent(tr *client.Transport, name string, data json.RawM
 		selected := a.selectedSidebarRow()
 		a.st.RemoveConversation(ce.ConversationID)
 		a.restoreSidebarRow(selected)
+		if a.ui.Page == client.PageEditChannel && a.ui.NewPage.EditingID == ce.ConversationID {
+			a.ui.NewPage = views.NewPageModel{}
+			a.ui.Page = client.PageWelcome
+		}
 		if a.ui.Page == client.PageChannelPreview && selected.Conversation != nil &&
 			selected.Conversation.ID == ce.ConversationID {
 			a.ui.Page = client.PageWelcome

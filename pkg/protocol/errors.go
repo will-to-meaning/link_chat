@@ -55,6 +55,10 @@ const (
 	CodeNotFound       = "not_found"
 	// CodeNotFriends refuses a direct message with someone who is not a friend.
 	CodeNotFriends = "not_friends"
+
+	CodeChannelPermanentQuota = "channel_permanent_quota"
+	CodeChannelDailyQuota     = "channel_daily_quota"
+	CodeChannelLifetime       = "channel_lifetime"
 )
 
 // Error is the structured failure carried by a TypeError frame.
@@ -122,6 +126,10 @@ var errorsToClient = map[string]string{
 	CodeMomentTooLong:        "moment exceeds the maximum length",
 	CodeNotFound:             "not found",
 	CodeNotFriends:           "you are not friends",
+
+	CodeChannelPermanentQuota: "permanent channel quota reached",
+	CodeChannelDailyQuota:     "daily temporary channel quota reached",
+	CodeChannelLifetime:       "invalid channel lifetime",
 }
 
 // DefaultMessage returns the standard client-facing text for a code.

@@ -179,31 +179,37 @@ type UserListRes struct {
 // ---------- conversations ----------
 
 type Conversation struct {
-	ID            string `json:"id"`
-	Kind          string `json:"kind"`
-	Name          string `json:"name"`
-	Topic         string `json:"topic,omitempty"`
-	Visibility    string `json:"visibility,omitempty"`
-	CreatedBy     string `json:"created_by,omitempty"`
-	MemberCount   int    `json:"member_count"`
-	LastMessageAt int64  `json:"last_message_at"`
-	LastMessage   string `json:"last_message,omitempty"`
-	Joined        bool   `json:"joined"`
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`
+	Name           string `json:"name"`
+	Topic          string `json:"topic,omitempty"`
+	Visibility     string `json:"visibility,omitempty"`
+	CreatedBy      string `json:"created_by,omitempty"`
+	MemberCount    int    `json:"member_count"`
+	LastMessageAt  int64  `json:"last_message_at"`
+	LastMessage    string `json:"last_message,omitempty"`
+	Joined         bool   `json:"joined"`
+	TemporarySince int64  `json:"temporary_since,omitempty"`
+	ExpiresAt      int64  `json:"expires_at,omitempty"`
 }
 
 type ChannelListRes struct {
 	Conversations []Conversation `json:"conversations"`
 }
 
+const ChannelMaxTemporaryDays = 7
+
 type ChannelCreateReq struct {
-	Name       string `json:"name"`
-	Topic      string `json:"topic,omitempty"`
-	Visibility string `json:"visibility,omitempty"`
+	Name          string `json:"name"`
+	Topic         string `json:"topic,omitempty"`
+	Visibility    string `json:"visibility,omitempty"`
+	TemporaryDays int    `json:"temporary_days,omitempty"`
 }
 
 type ChannelUpdateReq struct {
 	ConversationID string `json:"conversation_id"`
 	ChannelCreateReq
+	LifetimeDays *int `json:"lifetime_days,omitempty"`
 }
 
 type ConversationRef struct {

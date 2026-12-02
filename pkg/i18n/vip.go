@@ -12,7 +12,7 @@ var (
 	VIPPlannedChannels      = T{"频道权益（待上线）", "Channel perks (planned)"}
 	VIPChannelStandard      = T{"普通账号 · 永久公开频道 1 个，永久私有频道 5 个。", "Standard · 1 permanent public channel and 5 permanent private channels."}
 	VIPChannelMember        = T{"VIP · 永久公开频道 3 个，永久私有频道 10 个。", "VIP · 3 permanent public channels and 10 permanent private channels."}
-	VIPChannelTemporary     = T{"临时频道 · 每人每天可创建 10 个，公开和私有共用次数，有效期可选 1 到 7 天。", "Temporary channels · Create up to 10 per person per day across public and private channels. Choose a lifetime of 1 to 7 days."}
+	VIPChannelTemporary     = T{"临时频道 · 每人每天可创建 10 个，公开和私有共用次数，UTC 0 点重置。有效期为 1 到 7 天，到期自动删除。", "Temporary channels · Create up to 10 per account across both visibilities, resetting at 00:00 UTC. Channels expire and are removed after 1 to 7 days."}
 	VIPChannelDowngrade     = T{"VIP 失效 · 公开和私有分别保留最早创建的普通额度。超出的最新频道转为 7 天临时频道，保留公开或私有属性，且不占当天创建次数。", "When VIP ends · Keep the oldest channels up to each standard limit. The newest excess channels become temporary for 7 days, keep their visibility, and do not count toward the daily creation limit."}
 	VIPChannelRestore       = T{"重新开通 VIP · 在频道设置逐个恢复还有效的临时频道，每个频道占用对应的永久额度。", "After renewal · Restore unexpired temporary channels individually in channel settings, within the matching permanent channel limit."}
 	ThemeStarlight          = T{"星夜", "Starlight"}

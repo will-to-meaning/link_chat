@@ -412,6 +412,7 @@ func catalogConversation(cv storage.ConversationSummary) protocol.Conversation {
 	pc := protocol.Conversation{
 		ID: cv.ID, Kind: cv.Kind, Name: cv.Name, Topic: cv.Topic, CreatedBy: cv.CreatedBy,
 		MemberCount: cv.MemberCount, Joined: cv.Joined, LastMessageAt: cv.LastMessageAt, LastMessage: cv.LastMessage,
+		TemporarySince: cv.TemporarySince, ExpiresAt: cv.ExpiresAt,
 	}
 	if cv.Kind == protocol.KindChannel {
 		pc.Visibility = protocol.ChannelPublic
@@ -424,13 +425,15 @@ func catalogConversation(cv storage.ConversationSummary) protocol.Conversation {
 
 func (s *Server) toProtocolConversation(cv storage.Conversation, uid string) protocol.Conversation {
 	pc := protocol.Conversation{
-		ID:          cv.ID,
-		Kind:        cv.Kind,
-		Name:        cv.Name,
-		Topic:       cv.Topic,
-		CreatedBy:   cv.CreatedBy,
-		MemberCount: len(s.membersOf(cv)),
-		Joined:      s.isMember(cv, uid),
+		ID:             cv.ID,
+		Kind:           cv.Kind,
+		Name:           cv.Name,
+		Topic:          cv.Topic,
+		CreatedBy:      cv.CreatedBy,
+		MemberCount:    len(s.membersOf(cv)),
+		Joined:         s.isMember(cv, uid),
+		TemporarySince: cv.TemporarySince,
+		ExpiresAt:      cv.ExpiresAt,
 	}
 	// A direct message is named after the other person, as each side sees it:
 	// alice's DM with bob is "bob" for alice and "alice" for bob, in every list and
@@ -492,16 +495,12 @@ func (s *Server) opChannelCreate(c *Conn, id string, p protocol.ReqPayload) {
 		Topic:      topic,
 		Visibility: req.Visibility,
 		CreatedBy:  uid,
-		CreatedAt:  storage.Now(),
 	}
 	s.channelMu.Lock()
 	defer s.channelMu.Unlock()
-	if err := s.st.CreateConversation(cv); err != nil {
-		if errors.Is(err, storage.ErrConflict) {
-			s.fail(c, id, protocol.NewErrorCode(protocol.CodeChannelExists))
-			return
-		}
-		s.failStorage(c, id, err)
+	cv, err = s.st.CreateChannel(cv, req.TemporaryDays)
+	if err != nil {
+		s.failChannelChange(c, id, err)
 		return
 	}
 	s.ensureSubscribed(cv, uid)
@@ -551,18 +550,18 @@ func (s *Server) opChannelUpdate(c *Conn, id string, p protocol.ReqPayload) {
 		s.fail(c, id, protocol.NewErrorCode(protocol.CodeInvalidArgument))
 		return
 	}
-	if err := s.st.UpdateChannel(cv.ID, name, topic, req.Visibility); err != nil {
-		if errors.Is(err, storage.ErrConflict) {
-			s.fail(c, id, protocol.NewErrorCode(protocol.CodeChannelExists))
-		} else {
-			s.failStorage(c, id, err)
-		}
-		return
-	}
 	wasPrivate := cv.Visibility == protocol.ChannelPrivate
 	cv.Name, cv.Topic, cv.Visibility = name, topic, req.Visibility
+	cv, err = s.st.EditChannel(cv, req.LifetimeDays)
+	if err != nil {
+		s.failChannelChange(c, id, err)
+		return
+	}
 	s.reply(c, id, s.toProtocolConversation(cv, uid))
+	s.publishChannelUpdate(cv, wasPrivate)
+}
 
+func (s *Server) publishChannelUpdate(cv storage.Conversation, wasPrivate bool) {
 	// Push IDs only. The list serves current metadata to the authorized client.
 	ref := protocol.ConversationRef{ConversationID: cv.ID}
 	if cv.Visibility == protocol.ChannelPrivate {
@@ -674,17 +673,21 @@ func (s *Server) opChannelDelete(c *Conn, id string, p protocol.ReqPayload) {
 		s.fail(c, id, protocol.NewErrorCode(protocol.CodeForbidden))
 		return
 	}
+	if err := s.removeChannel(cv, uid); err != nil {
+		s.failChannelChange(c, id, err)
+		return
+	}
+	s.reply(c, id, struct{}{})
+}
+
+// The caller holds channelMu while removing a channel and notifying clients.
+func (s *Server) removeChannel(cv storage.Conversation, actorID string) error {
 	var privateAudience []string
 	if cv.Visibility == protocol.ChannelPrivate {
 		privateAudience = append(s.membersOf(cv), cv.CreatedBy)
 	}
 	if err := s.st.DeleteConversation(cv.ID); err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			s.fail(c, id, protocol.NewErrorCode(protocol.CodeChannelNotFound))
-			return
-		}
-		s.failStorage(c, id, err)
-		return
+		return err
 	}
 	f, err := protocol.NewEvent(protocol.EvChannelGone, protocol.ChannelGoneEvent{ConversationID: cv.ID})
 	if err == nil {
@@ -695,8 +698,9 @@ func (s *Server) opChannelDelete(c *Conn, id string, p protocol.ReqPayload) {
 		}
 	}
 	s.clearDeletedChannelViews(cv.ID)
-	s.activity("channel.deleted", ActivitySocial, uid, "", cv, "")
-	s.reply(c, id, struct{}{})
+	s.hub.removeConversation(cv.ID)
+	s.activity("channel.deleted", ActivitySocial, actorID, "", cv, "")
+	return nil
 }
 
 func (s *Server) opDMOpen(c *Conn, id string, p protocol.ReqPayload) {
@@ -842,6 +846,8 @@ func (s *Server) opMessageSend(c *Conn, id string, p protocol.ReqPayload) {
 		return
 	}
 
+	s.channelMu.RLock()
+	defer s.channelMu.RUnlock()
 	cv, err := s.st.ConversationByID(req.ConversationID)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
@@ -955,7 +961,9 @@ func (s *Server) opMessageEdit(c *Conn, id string, p protocol.ReqPayload) {
 		s.fail(c, id, protocol.NewErrorCode(protocol.CodeMessageTooLong))
 		return
 	}
-	m, err := s.st.MessageByID(req.MessageID)
+	s.channelMu.RLock()
+	defer s.channelMu.RUnlock()
+	m, cv, err := s.liveMessage(req.MessageID)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			s.fail(c, id, protocol.NewErrorCode(protocol.CodeMessageNotFound))
@@ -989,9 +997,7 @@ func (s *Server) opMessageEdit(c *Conn, id string, p protocol.ReqPayload) {
 	if err == nil {
 		s.hub.broadcast(m.ConversationID, f)
 	}
-	if cv, err := s.st.ConversationByID(m.ConversationID); err == nil {
-		s.adminNotifyMessage("message.edited", uid, cv, pm)
-	}
+	s.adminNotifyMessage("message.edited", uid, cv, pm)
 }
 
 func (s *Server) opMessageDelete(c *Conn, id string, p protocol.ReqPayload) {
@@ -1004,7 +1010,9 @@ func (s *Server) opMessageDelete(c *Conn, id string, p protocol.ReqPayload) {
 		s.fail(c, id, protocol.NewErrorCode(protocol.CodeInvalidArgument))
 		return
 	}
-	m, err := s.st.MessageByID(req.MessageID)
+	s.channelMu.RLock()
+	defer s.channelMu.RUnlock()
+	m, cv, err := s.liveMessage(req.MessageID)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			s.fail(c, id, protocol.NewErrorCode(protocol.CodeMessageNotFound))
@@ -1014,14 +1022,8 @@ func (s *Server) opMessageDelete(c *Conn, id string, p protocol.ReqPayload) {
 		return
 	}
 
-	allowed := m.AuthorID == uid
-	if !allowed {
-		// A channel creator may moderate their own channel.
-		if cv, err := s.st.ConversationByID(m.ConversationID); err == nil &&
-			cv.Kind == protocol.KindChannel && cv.CreatedBy == uid {
-			allowed = true
-		}
-	}
+	// A channel creator may moderate their own channel.
+	allowed := m.AuthorID == uid || (cv.Kind == protocol.KindChannel && cv.CreatedBy == uid)
 	if !allowed {
 		s.fail(c, id, protocol.NewErrorCode(protocol.CodeForbidden))
 		return
@@ -1042,9 +1044,16 @@ func (s *Server) opMessageDelete(c *Conn, id string, p protocol.ReqPayload) {
 	if err == nil {
 		s.hub.broadcast(m.ConversationID, f)
 	}
-	if cv, err := s.st.ConversationByID(m.ConversationID); err == nil {
-		s.adminNotifyMessage("message.deleted", uid, cv, pm)
+	s.adminNotifyMessage("message.deleted", uid, cv, pm)
+}
+
+func (s *Server) liveMessage(id string) (storage.Message, storage.Conversation, error) {
+	m, err := s.st.MessageByID(id)
+	if err != nil {
+		return m, storage.Conversation{}, err
 	}
+	cv, err := s.st.ConversationByID(m.ConversationID)
+	return m, cv, err
 }
 
 func (s *Server) opMessageHistory(c *Conn, id string, p protocol.ReqPayload) {

@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
@@ -187,6 +188,9 @@ func (v ChannelPreviewPage) Render(s tcell.Screen, r widget.Rect, cv *client.Con
 		meta += "  ·  " + fmt.Sprintf(i18n.PreviewLast.Get(lang), i18n.RelTime(cv.LastMessageAt, now, lang))
 	}
 	centre(mid-1, meta, v.T.Muted())
+	if cv.ExpiresAt > 0 {
+		centre(mid, channelExpiryText(cv.ExpiresAt, lang), v.T.Muted())
+	}
 	centre(mid+1, i18n.PreviewNotYet.Get(lang), v.T.Faint())
 	centre(mid+3, i18n.PreviewJoin.Get(lang), v.T.Accented())
 }
@@ -200,16 +204,20 @@ type NewPage struct {
 // NewPageModel is what the new page draws.
 type NewPageModel struct {
 	// Channel is true for "new channel", false for "direct message".
-	Channel      bool
-	Value        string
-	Topic        string
-	Private      bool
-	EditingID    string
-	Field        NewChannelField
-	Err          string
-	Busy         bool
-	Focused      bool
-	NameInFlight bool
+	Channel              bool
+	Value                string
+	Topic                string
+	Private              bool
+	ShowLifetime         bool
+	LifetimeDays         int
+	OriginalLifetimeDays int
+	ExpiresAt            int64
+	EditingID            string
+	Field                NewChannelField
+	Err                  string
+	Busy                 bool
+	Focused              bool
+	NameInFlight         bool
 }
 
 type NewChannelField int
@@ -218,6 +226,7 @@ const (
 	ChannelNameField NewChannelField = iota
 	ChannelTopicField
 	ChannelVisibilityField
+	ChannelLifetimeField
 	ChannelConfirmField
 	ChannelCancelField
 	ChannelFieldCount
@@ -314,6 +323,12 @@ func (v NewPage) renderChannelForm(page *widget.Canvas, m NewPageModel, lang i18
 	}
 	// Reserve the labels, switch and actions before expanding the description.
 	fixed := 2 + gap + 1 + gap + switchH + hintH + buttonH
+	if m.ShowLifetime {
+		fixed++
+		if m.ExpiresAt > 0 {
+			fixed++
+		}
+	}
 	topicH := min(7, max(1, room-fixed))
 	top := 1 + max(0, (room-fixed-topicH)/2)
 	form := widget.Rect{X: page.Rect.X + (page.Rect.W-w)/2, Y: page.Rect.Y + top, W: w, H: max(0, page.Rect.H-top)}
@@ -332,6 +347,30 @@ func (v NewPage) renderChannelForm(page *widget.Canvas, m NewPageModel, lang i18
 	y += 1 + topicH + gap
 	v.publicSwitch(c, y, switchH, m, lang)
 	y += switchH
+	if m.ShowLifetime {
+		value := i18n.ChannelPermanent.Get(lang)
+		if m.LifetimeDays > 0 {
+			value = fmt.Sprintf(i18n.ChannelLifetimeDays.Get(lang), m.LifetimeDays)
+		} else if m.EditingID != "" {
+			value = i18n.ChannelRestorePermanent.Get(lang)
+		}
+		label := i18n.ChannelLifetime.Get(lang)
+		labelWidth := min(layout.StringWidth(label), w/2)
+		c.Text(0, y, layout.Truncate(label, labelWidth), v.T.Body())
+		style := v.T.Muted()
+		if formFocus(m, ChannelLifetimeField) {
+			style = v.T.Accented()
+		}
+		c.TextRight(y, layout.Truncate("‹  "+value+"  ›", max(0, w-labelWidth-1)), style)
+		y++
+		if m.ExpiresAt > 0 {
+			if m.LifetimeDays > 0 {
+				expiry := m.ExpiresAt + (time.Duration(m.LifetimeDays-m.OriginalLifetimeDays) * 24 * time.Hour).Milliseconds()
+				c.TextRight(y, layout.Truncate(channelExpiryText(expiry, lang), w), v.T.Faint())
+			}
+			y++
+		}
+	}
 	for _, line := range hints[:hintH] {
 		c.Text(0, y, line, style)
 		y++
@@ -342,6 +381,10 @@ func (v NewPage) renderChannelForm(page *widget.Canvas, m NewPageModel, lang i18
 		action = i18n.SaveChannel
 	}
 	v.channelActions(c, y, buttonH, action.Get(lang), i18n.Cancel.Get(lang), m)
+}
+
+func channelExpiryText(expiresAt int64, lang i18n.Lang) string {
+	return fmt.Sprintf(i18n.ChannelExpires.Get(lang), time.UnixMilli(expiresAt).Format("2006-01-02 15:04"))
 }
 
 func (v NewPage) descriptionField(c *widget.Canvas, y, h int, text string, focused bool) {
